@@ -1,77 +1,129 @@
-const DB_FILENAME = 'mutabaah_pro_database.json';
-const SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';
+const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+const SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive';
+const DB_FILE_NAME = 'mutabaah_pro_database.json';
 
-export function initGoogleAuth(clientId, callback) {
-  if (!window.google || !clientId) return null;
-  return window.google.accounts.oauth2.initTokenClient({
-    client_id: clientId,
-    scope: SCOPES,
-    callback,
-  });
-}
+let tokenClient = null;
 
-export async function fetchUserProfile(accessToken) {
-  const res = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) throw new Error('Gagal mengambil profil Google');
-  return res.json();
-}
+export function initGoogleAuth(callback) {
+  if (typeof window === 'undefined') return;
 
-export async function findDatabaseFile(accessToken) {
-  const q = encodeURIComponent(`name='${DB_FILENAME}' and trashed=false`);
-  const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${q}&fields=files(id,name,modifiedTime)`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  if (!res.ok) throw new Error('Gagal mencari database di Drive');
-  const data = await res.json();
-  return data.files && data.files.length > 0 ? data.files[0] : null;
-}
-
-export async function loadDatabaseFromDrive(accessToken, fileId) {
-  const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
-    { headers: { Authorization: `Bearer ${accessToken}` } }
-  );
-  if (!res.ok) throw new Error('Gagal membaca file database dari Drive');
-  return res.json();
-}
-
-export async function createDatabaseInDrive(accessToken, initialData) {
-  const metadata = {
-    name: DB_FILENAME,
-    mimeType: 'application/json',
+  const init = () => {
+    if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+      tokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: CLIENT_ID,
+        scope: SCOPES,
+        callback: (response) => {
+          if (callback) callback(response);
+        }
+      });
+    }
   };
 
-  const form = new FormData();
-  form.append('metadata', new Blob([JSON.stringify(metadata)], { type: 'application/json' }));
-  form.append('file', new Blob([JSON.stringify(initialData, null, 2)], { type: 'application/json' }));
-
-  const res = await fetch(
-    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id',
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${accessToken}` },
-      body: form,
+  if (window.google && window.google.accounts) {
+    init();
+  } else {
+    const existingScript = document.querySelector('script[src="https://accounts.google.com/gsi/client"]');
+    if (!existingScript) {
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      script.onload = init;
+      document.head.appendChild(script);
+    } else {
+      existingScript.addEventListener('load', init);
     }
-  );
-  if (!res.ok) throw new Error('Gagal membuat file database di Drive');
-  return res.json();
+  }
 }
 
-export async function saveDatabaseToDrive(accessToken, fileId, data) {
+export function requestDriveAccess(callback) {
+  if (!CLIENT_ID) {
+    alert('VITE_GOOGLE_CLIENT_ID belum terpasang di Environment Variables Vercel.');
+    return;
+  }
+
+  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+    tokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: CLIENT_ID,
+      scope: SCOPES,
+      callback: (response) => {
+        if (callback) callback(response);
+      }
+    });
+    tokenClient.requestAccessToken({ prompt: 'select_account' });
+  } else {
+    initGoogleAuth(() => {
+      if (tokenClient) {
+        tokenClient.requestAccessToken({ prompt: 'select_account' });
+      }
+    });
+  }
+}
+
+async function findDatabaseFileId(accessToken) {
+  const query = encodeURIComponent(`name='${DB_FILE_NAME}' and trashed=false`);
   const res = await fetch(
-    `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`,
+    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`,
     {
-      method: 'PATCH',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(data, null, 2),
+      headers: { Authorization: `Bearer ${accessToken}` }
     }
   );
-  if (!res.ok) throw new Error('Gagal menyimpan perubahan ke Drive');
-  return res.json();
+  if (!res.ok) throw new Error('Gagal mencari file database di Google Drive');
+  const data = await res.json();
+  return data.files && data.files.length > 0 ? data.files[0].id : null;
+}
+
+export async function loadDatabaseFromDrive(accessToken) {
+  const fileId = await findDatabaseFileId(accessToken);
+  if (!fileId) {
+    return null;
+  }
+
+  const res = await fetch(
+    `https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    }
+  );
+  if (!res.ok) throw new Error('Gagal mengunduh isi database dari Google Drive');
+  return await res.json();
+}
+
+export async function saveDatabaseToDrive(accessToken, databaseObject) {
+  const fileId = await findDatabaseFileId(accessToken);
+  const metadata = {
+    name: DB_FILE_NAME,
+    mimeType: 'application/json'
+  };
+
+  const boundary = '-------314159265358979323846';
+  const delimiter = `\r\n--${boundary}\r\n`;
+  const closeDelim = `\r\n--${boundary}--`;
+
+  const multipartRequestBody =
+    delimiter +
+    'Content-Type: application/json; charset=UTF-8\r\n\r\n' +
+    JSON.stringify(metadata) +
+    delimiter +
+    'Content-Type: application/json\r\n\r\n' +
+    JSON.stringify(databaseObject, null, 2) +
+    closeDelim;
+
+  const url = fileId
+    ? `https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=multipart`
+    : 'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart';
+
+  const method = fileId ? 'PATCH' : 'POST';
+
+  const res = await fetch(url, {
+    method,
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': `multipart/related; boundary="${boundary}"`
+    },
+    body: multipartRequestBody
+  });
+
+  if (!res.ok) throw new Error('Gagal menyimpan pembaruan ke Google Drive');
+  return await res.json();
 }
