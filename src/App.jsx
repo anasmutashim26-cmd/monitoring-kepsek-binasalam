@@ -1,1273 +1,860 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  ShieldCheck, Users, Cloud, CloudOff, RefreshCw, LogOut,
-  Search, Award, Trash2, Sparkles, Lock, Mail, User,
-  ChevronRight, Eye, EyeOff, CalendarCheck, Printer,
-  FileSpreadsheet, Clock, CheckCircle2, BarChart3, BookOpen, Layers
+  Users, BookOpen, CheckCircle2, XCircle, Clock, ShieldCheck,
+  RefreshCw, LogOut, FileSpreadsheet, Printer, Search, Calendar,
+  Award, AlertTriangle, TrendingUp, UserCheck, Building2, ChevronRight
 } from 'lucide-react';
 import {
   initGoogleAuth,
-  fetchUserProfile,
-  findDatabaseFile,
+  requestDriveAccess,
   loadDatabaseFromDrive,
-  createDatabaseInDrive,
   saveDatabaseToDrive
 } from './services/googleDrive';
 
-const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID || '';
-const PESANTREN_NAME = 'Pesantren Bina Salam Hidayatullah';
+const STORAGE_KEY_USER = 'kepsek_binasalam_user_v1';
+const STORAGE_KEY_USERS_LIST = 'kepsek_binasalam_users_list_v1';
+const STORAGE_KEY_LOCAL_DB = 'kepsek_binasalam_cache_db_v1';
 
-const PREDIKAT_BADGE = {
-  Mumtaz: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  'Jayyid Jiddan': 'bg-sky-100 text-sky-800 border-sky-200',
-  Jayyid: 'bg-amber-100 text-amber-800 border-amber-200',
-  Maqbul: 'bg-rose-100 text-rose-800 border-rose-200',
+const DEFAULT_DB = {
+  santri: [],
+  setoran: [],
+  users: [],
+  pengawasanPengampu: []
 };
 
-const ATTENDANCE_STATUS = [
-  { value: 'Hadir', label: 'Hadir Mengampu', badge: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
-  { value: 'Badal', label: 'Diganti / Badal', badge: 'bg-sky-100 text-sky-800 border-sky-200' },
-  { value: 'Izin', label: 'Izin', badge: 'bg-amber-100 text-amber-800 border-amber-200' },
-  { value: 'Sakit', label: 'Sakit', badge: 'bg-rose-100 text-rose-800 border-rose-200' },
-];
-
-function mergeCollections(localArr = [], cloudArr = [], sortByDate = false) {
-  const map = new Map();
-  cloudArr.forEach((item) => {
-    if (item && item.id) map.set(item.id, item);
-  });
-  localArr.forEach((item) => {
-    if (item && item.id) map.set(item.id, item);
-  });
-  const merged = Array.from(map.values());
-  if (sortByDate) {
-    merged.sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
-  }
-  return merged;
-}
-
 export default function App() {
-  // --- STATE LOGIN KEPALA SEKOLAH ---
-  const [principalUser, setPrincipalUser] = useState(null);
-  const [authMode, setAuthMode] = useState('login');
-  const [showPassword, setShowPassword] = useState(false);
-  const [authError, setAuthError] = useState('');
-  const [authForm, setAuthForm] = useState({
-    name: '',
-    email: '',
-    password: ''
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_USER);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
   });
 
-  // --- STATE GOOGLE DRIVE SYNC ---
-  const [driveToken, setDriveToken] = useState(null);
-  const [driveFileId, setDriveFileId] = useState(null);
-  const [syncStatus, setSyncStatus] = useState('disconnected');
-  const [lastSynced, setLastSynced] = useState(null);
-  const [tokenClient, setTokenClient] = useState(null);
+  const [authMode, setAuthMode] = useState('login');
+  const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', jabatan: 'Kepala Sekolah' });
+  const [authError, setAuthError] = useState('');
 
-  // --- STATE DATA TERPUSAT ---
-  const [students, setStudents] = useState([]);
-  const [records, setRecords] = useState([]);
-  const [attendances, setAttendances] = useState([]);
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview' | 'santri' | 'pengampu' | 'laporan'
+  const [db, setDb] = useState(() => {
+    try {
+      const cached = localStorage.getItem(STORAGE_KEY_LOCAL_DB);
+      return cached ? { ...DEFAULT_DB, ...JSON.parse(cached) } : DEFAULT_DB;
+    } catch {
+      return DEFAULT_DB;
+    }
+  });
 
-  // --- STATE FILTER ---
+  const [driveConnected, setDriveConnected] = useState(false);
+  const [driveStatus, setDriveStatus] = useState('Belum terhubung ke Drive');
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [lastSyncTime, setLastSyncTime] = useState(null);
+
+  const [activeTab, setActiveTab] = useState('ringkasan');
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedHalaqah, setSelectedHalaqah] = useState('Semua');
-  const firstDayOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-  const todayStr = new Date().toISOString().split('T')[0];
-  const [reportStartDate, setReportStartDate] = useState(firstDayOfMonth);
-  const [reportEndDate, setReportEndDate] = useState(todayStr);
+  const [filterHalaqah, setFilterHalaqah] = useState('SEMUA');
 
-  // --- STATE FORM PENGAMATAN PENGAMPU HALAQAH ---
-  const [attendanceForm, setAttendanceForm] = useState({
-    ustadzName: '',
-    halaqah: 'Halaqah Abu Bakar',
-    date: todayStr,
-    session: 'Ba\'da Subuh',
-    status: 'Hadir',
-    substituteName: '',
-    notes: ''
+  // Form Pengamatan Pengampu
+  const [pengampuForm, setPengampuForm] = useState({
+    tanggal: new Date().toISOString().split('T')[0],
+    namaPengampu: '',
+    halaqah: '',
+    status: 'Hadir Tepat Waktu',
+    catatan: ''
   });
 
   useEffect(() => {
-    const savedSession = localStorage.getItem('kepsek_active_session');
-    if (savedSession) {
-      const parsed = JSON.parse(savedSession);
-      setPrincipalUser(parsed);
-      loadLocalCache();
-    }
+    initGoogleAuth(() => {
+      // GSI ready
+    });
   }, []);
 
-  useEffect(() => {
-    const initGsi = () => {
-      if (window.google && GOOGLE_CLIENT_ID) {
-        const client = initGoogleAuth(GOOGLE_CLIENT_ID, async (tokenResponse) => {
-          if (tokenResponse && tokenResponse.access_token) {
-            await handleDriveConnected(tokenResponse.access_token);
-          }
-        });
-        setTokenClient(client);
+  // --- SEMUA USEMEMO DITEMPATKAN DI ATAS SEBELUM RETURN KONDISIONAL ---
+  const daftarHalaqah = useMemo(() => {
+    const setHalaqah = new Set();
+    (db.santri || []).forEach((s) => {
+      if (s.halaqah) setHalaqah.add(s.halaqah);
+    });
+    return ['SEMUA', ...Array.from(setHalaqah)];
+  }, [db.santri]);
+
+  const daftarPengampuUnik = useMemo(() => {
+    const mapPengampu = new Map();
+    (db.santri || []).forEach((s) => {
+      const nama = s.musyrif || s.pengampu || s.ustadz;
+      if (nama && !mapPengampu.has(nama)) {
+        mapPengampu.set(nama, s.halaqah || '-');
       }
+    });
+    (db.users || []).forEach((u) => {
+      if (u.name && !mapPengampu.has(u.name)) {
+        mapPengampu.set(u.name, u.halaqah || '-');
+      }
+    });
+    return Array.from(mapPengampu.entries()).map(([nama, halaqah]) => ({ nama, halaqah }));
+  }, [db.santri, db.users]);
+
+  const santriFiltered = useMemo(() => {
+    return (db.santri || []).filter((s) => {
+      const matchHalaqah = filterHalaqah === 'SEMUA' || s.halaqah === filterHalaqah;
+      const q = searchQuery.toLowerCase();
+      const matchNama =
+        (s.nama || '').toLowerCase().includes(q) ||
+        (s.halaqah || '').toLowerCase().includes(q) ||
+        (s.musyrif || s.pengampu || '').toLowerCase().includes(q);
+      return matchHalaqah && matchNama;
+    });
+  }, [db.santri, filterHalaqah, searchQuery]);
+
+  const statistikUtama = useMemo(() => {
+    const totalSantri = (db.santri || []).length;
+    const totalSetoran = (db.setoran || []).length;
+    const today = new Date().toISOString().split('T')[0];
+    const setoranHariIni = (db.setoran || []).filter((r) => (r.tanggal || '').startsWith(today)).length;
+
+    const santriTuntasTarget = (db.santri || []).filter((s) => {
+      const juz = parseFloat(s.totalJuz || s.juz || 0);
+      return juz >= 1;
+    }).length;
+
+    return {
+      totalSantri,
+      totalSetoran,
+      setoranHariIni,
+      santriTuntasTarget
     };
-    const timer = setTimeout(initGsi, 800);
-    return () => clearTimeout(timer);
-  }, [principalUser, students, records, attendances]);
+  }, [db.santri, db.setoran]);
 
-  const loadLocalCache = () => {
-    const raw = localStorage.getItem('kepsek_cached_db');
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      setStudents(parsed.students || []);
-      setRecords(parsed.records || []);
-      setAttendances(parsed.attendances || []);
-    }
-  };
-
-  const saveLocalCache = (st, rec, att) => {
-    localStorage.setItem(
-      'kepsek_cached_db',
-      JSON.stringify({
-        institution: PESANTREN_NAME,
-        updatedAt: new Date().toISOString(),
-        students: st,
-        records: rec,
-        attendances: att
-      })
-    );
-  };
-
-  // --- SINKRONISASI DARI & KE GOOGLE DRIVE PESANTREN ---
-  const triggerConnectDrive = () => {
-    if (!GOOGLE_CLIENT_ID) {
-      alert('VITE_GOOGLE_CLIENT_ID belum diatur di Vercel Environment Variables.');
-      return;
-    }
-    if (tokenClient) {
-      tokenClient.requestAccessToken({ prompt: 'consent' });
-    } else {
-      alert('Layanan Google sedang dimuat, klik sekali lagi.');
-    }
-  };
-
-  const handleDriveConnected = async (accessToken) => {
-    try {
-      setSyncStatus('syncing');
-      setDriveToken(accessToken);
-      await fetchUserProfile(accessToken);
-
-      const existingFile = await findDatabaseFile(accessToken);
-      if (existingFile) {
-        setDriveFileId(existingFile.id);
-        const cloudData = await loadDatabaseFromDrive(accessToken, existingFile.id);
-
-        const mergedStudents = mergeCollections(students, cloudData.students || [], false);
-        const mergedRecords = mergeCollections(records, cloudData.records || [], true);
-        const mergedAttendances = mergeCollections(attendances, cloudData.attendances || [], true);
-
-        setStudents(mergedStudents);
-        setRecords(mergedRecords);
-        setAttendances(mergedAttendances);
-        saveLocalCache(mergedStudents, mergedRecords, mergedAttendances);
-
-        await saveDatabaseToDrive(accessToken, existingFile.id, {
-          ...cloudData,
-          institution: PESANTREN_NAME,
-          updatedAt: new Date().toISOString(),
-          students: mergedStudents,
-          records: mergedRecords,
-          attendances: mergedAttendances
-        });
-      } else {
-        const created = await createDatabaseInDrive(accessToken, {
-          institution: PESANTREN_NAME,
-          updatedAt: new Date().toISOString(),
-          students,
-          records,
-          attendances
-        });
-        setDriveFileId(created.id);
-      }
-
-      setSyncStatus('synced');
-      setLastSynced(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
-    } catch (err) {
-      console.error(err);
-      setSyncStatus('error');
-    }
-  };
-
-  const pullLatestFromDrive = async () => {
-    if (!driveToken || !driveFileId) {
-      triggerConnectDrive();
-      return;
-    }
-    try {
-      setSyncStatus('syncing');
-      const cloudData = await loadDatabaseFromDrive(driveToken, driveFileId);
-      const mergedStudents = mergeCollections(students, cloudData.students || [], false);
-      const mergedRecords = mergeCollections(records, cloudData.records || [], true);
-      const mergedAttendances = mergeCollections(attendances, cloudData.attendances || [], true);
-
-      setStudents(mergedStudents);
-      setRecords(mergedRecords);
-      setAttendances(mergedAttendances);
-      saveLocalCache(mergedStudents, mergedRecords, mergedAttendances);
-
-      setSyncStatus('synced');
-      setLastSynced(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
-    } catch (err) {
-      console.error(err);
-      setSyncStatus('error');
-    }
-  };
-
-  const pushAttendancesToDrive = async (updatedAttendances) => {
-    saveLocalCache(students, records, updatedAttendances);
-    if (!driveToken || !driveFileId) return;
-    try {
-      setSyncStatus('syncing');
-      const cloudData = await loadDatabaseFromDrive(driveToken, driveFileId);
-      const latestStudents = mergeCollections(students, cloudData.students || [], false);
-      const latestRecords = mergeCollections(records, cloudData.records || [], true);
-
-      setStudents(latestStudents);
-      setRecords(latestRecords);
-      saveLocalCache(latestStudents, latestRecords, updatedAttendances);
-
-      await saveDatabaseToDrive(driveToken, driveFileId, {
-        ...cloudData,
-        institution: PESANTREN_NAME,
-        updatedAt: new Date().toISOString(),
-        students: latestStudents,
-        records: latestRecords,
-        attendances: updatedAttendances
-      });
-
-      setSyncStatus('synced');
-      setLastSynced(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
-    } catch (err) {
-      console.error(err);
-      setSyncStatus('error');
-    }
-  };
-
-  // --- HANDLER AUTH KEPALA SEKOLAH ---
+  // --- HANDLER AUTH LOKAL KEPALA SEKOLAH ---
   const handleAuthSubmit = (e) => {
     e.preventDefault();
     setAuthError('');
-    const usersList = JSON.parse(localStorage.getItem('kepsek_registered_users') || '[]');
-    const cleanEmail = authForm.email.toLowerCase().trim();
+    const usersList = JSON.parse(localStorage.getItem(STORAGE_KEY_USERS_LIST) || '[]');
 
     if (authMode === 'register') {
-      if (!authForm.name.trim() || !cleanEmail || !authForm.password) {
-        setAuthError('Harap lengkapi seluruh data akun Kepala Sekolah.');
+      if (!authForm.name.trim() || !authForm.email.trim() || !authForm.password.trim()) {
+        setAuthError('Lengkapi seluruh kolom pendaftaran terlebih dahulu.');
         return;
       }
-      if (authForm.password.length < 6) {
-        setAuthError('Kata sandi minimal 6 karakter.');
-        return;
-      }
-      if (usersList.some((u) => u.email === cleanEmail)) {
-        setAuthError('Email sudah terdaftar. Silakan masuk.');
+      const exists = usersList.find((u) => u.email.toLowerCase() === authForm.email.toLowerCase());
+      if (exists) {
+        setAuthError('Email ini sudah terdaftar. Silakan langsung masuk.');
         return;
       }
       const newUser = {
         id: Date.now().toString(),
         name: authForm.name.trim(),
-        email: cleanEmail,
-        password: authForm.password
+        email: authForm.email.trim(),
+        password: authForm.password,
+        jabatan: authForm.jabatan || 'Kepala Sekolah'
       };
-      localStorage.setItem('kepsek_registered_users', JSON.stringify([...usersList, newUser]));
-      localStorage.setItem('kepsek_active_session', JSON.stringify(newUser));
-      setPrincipalUser(newUser);
+      usersList.push(newUser);
+      localStorage.setItem(STORAGE_KEY_USERS_LIST, JSON.stringify(usersList));
+      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(newUser));
+      setCurrentUser(newUser);
     } else {
-      const matched = usersList.find((u) => u.email === cleanEmail && u.password === authForm.password);
-      if (!matched) {
-        setAuthError('Email atau kata sandi tidak cocok.');
+      const found = usersList.find(
+        (u) => u.email.toLowerCase() === authForm.email.toLowerCase() && u.password === authForm.password
+      );
+      if (!found) {
+        setAuthError('Email atau kata sandi salah, atau akun belum didaftarkan di perangkat ini.');
         return;
       }
-      localStorage.setItem('kepsek_active_session', JSON.stringify(matched));
-      setPrincipalUser(matched);
-      loadLocalCache();
+      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(found));
+      setCurrentUser(found);
     }
   };
 
   const handleLogout = () => {
-    localStorage.removeItem('kepsek_active_session');
-    setPrincipalUser(null);
-    setDriveToken(null);
-    setDriveFileId(null);
-    setSyncStatus('disconnected');
+    localStorage.removeItem(STORAGE_KEY_USER);
+    setCurrentUser(null);
+    setDriveConnected(false);
   };
 
-  // --- HANDLER CATAT PENGAMATAN PENGAMPU ---
-  const handleAddAttendance = async (e) => {
-    e.preventDefault();
-    if (!attendanceForm.ustadzName.trim()) return;
-
-    const newAtt = {
-      id: 'att_' + Date.now(),
-      ...attendanceForm,
-      ustadzName: attendanceForm.ustadzName.trim(),
-      halaqah: attendanceForm.halaqah.trim() || 'Halaqah Umum',
-      observerName: principalUser.name,
-      createdAt: new Date().toISOString()
-    };
-
-    const updated = [newAtt, ...attendances];
-    setAttendances(updated);
-    setAttendanceForm((prev) => ({
-      ...prev,
-      substituteName: '',
-      notes: ''
-    }));
-    await pushAttendancesToDrive(updated);
-  };
-
-  const handleDeleteAttendance = async (id) => {
-    if (!window.confirm('Hapus catatan pengamatan ini?')) return;
-    const updated = attendances.filter((a) => a.id !== id);
-    setAttendances(updated);
-    await pushAttendancesToDrive(updated);
-  };
-
-  const formatRecordDetail = (rec) => {
-    if (rec.inputMode === 'page') {
-      const count = rec.totalPagesSubmitted || (rec.pageTo - rec.pageFrom + 1);
-      return `Juz ${rec.juz} • Hal. ${rec.pageFrom}${rec.pageTo > rec.pageFrom ? `–${rec.pageTo}` : ''} (${count} Hal.)`;
-    }
-    return `Juz ${rec.juz} • QS. ${rec.surahName} (${rec.ayahFrom}–${rec.ayahTo})`;
-  };
-
-  // --- EKSPOR EXCEL (CSV) RESMI ---
-  const handleExportCSV = () => {
-    const filteredRecs = records.filter((r) => r.date >= reportStartDate && r.date <= reportEndDate);
-    const filteredAtts = attendances.filter((a) => a.date >= reportStartDate && a.date <= reportEndDate);
-
-    let csv = `LAPORAN MONITORING TAHFIDZ & KINERJA PENGAMPU HALAQAH\n`;
-    csv += `Lembaga:,${PESANTREN_NAME}\n`;
-    csv += `Kepala Sekolah:,${principalUser.name}\n`;
-    csv += `Periode:,${reportStartDate} s/d ${reportEndDate}\n\n`;
-
-    csv += `BAGIAN 1: REKAP PERKEMBANGAN HAFALAN SELURUH SANTRI\n`;
-    csv += `No,Nama Santri,NIS,Halaqah,Capaian Juz,Target Juz,Ziyadah (Periode),Murajaah (Periode),Setoran Terakhir\n`;
-    students.forEach((st, idx) => {
-      const stRecs = filteredRecs.filter((r) => r.studentId === st.id);
-      const zCount = stRecs.filter((r) => r.type === 'Ziyadah').length;
-      const mCount = stRecs.filter((r) => r.type !== 'Ziyadah').length;
-      const latest = stRecs[0] ? `${stRecs[0].date} (${stRecs[0].type}: ${formatRecordDetail(stRecs[0])})` : '-';
-      csv += `${idx + 1},"${st.name}","${st.nis || '-'}","${st.halaqah}",${st.completedJuz},${st.targetJuz},${zCount},${mCount},"${latest}"\n`;
-    });
-
-    csv += `\nBAGIAN 2: LOG PENGAMATAN KEHADIRAN USTADZ / PENGAMPU HALAQAH\n`;
-    csv += `No,Tanggal,Sesi,Nama Ustadz / Pengampu,Halaqah,Status,Badal / Pengganti,Catatan Kepala Sekolah\n`;
-    filteredAtts.forEach((att, idx) => {
-      csv += `${idx + 1},${att.date},"${att.session}","${att.ustadzName}","${att.halaqah}","${att.status}","${att.substituteName || '-'}","${att.notes || '-'}"\n`;
-    });
-
-    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Laporan-Kepsek-BinaSalam-${reportStartDate}-sd-${reportEndDate}.csv`;
-    a.click();
-  };
-
-  // --- KALKULASI RINGKASAN LINTAS HALAQAH ---
-  const stats = useMemo(() => {
-    const todaySetoran = records.filter((r) => r.date === todayStr).length;
-    const avgJuz =
-      students.length > 0
-        ? (students.reduce((acc, s) => acc + Number(s.completedJuz || 0), 0) / students.length).toFixed(1)
-        : '0.0';
-    const hadirCount = attendances.filter((a) => a.status === 'Hadir').length;
-    const attendanceRate = attendances.length > 0 ? Math.round((hadirCount / attendances.length) * 100) : 100;
-    return {
-      totalStudents: students.length,
-      todaySetoran,
-      avgJuz,
-      attendanceRate
-    };
-  }, [students, records, attendances, todayStr]);
-
-  const halaqahBreakdown = useMemo(() => {
-    const map = {};
-    students.forEach((st) => {
-      const h = st.halaqah || 'Umum';
-      if (!map[h]) {
-        map[h] = { halaqah: h, studentCount: 0, totalJuz: 0, setoranCount: 0 };
+  // --- SINKRONISASI GOOGLE DRIVE ---
+  const handleConnectDrive = () => {
+    setIsSyncing(true);
+    setDriveStatus('Menghubungkan ke Google Drive...');
+    requestDriveAccess(async (tokenResponse) => {
+      if (tokenResponse && tokenResponse.access_token) {
+        try {
+          const remoteData = await loadDatabaseFromDrive(tokenResponse.access_token);
+          const mergedDb = {
+            ...DEFAULT_DB,
+            ...(remoteData || {})
+          };
+          setDb(mergedDb);
+          localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
+          setDriveConnected(true);
+          setDriveStatus('Terhubung ke Drive Pesantren');
+          setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+        } catch (err) {
+          console.error(err);
+          setDriveStatus('Gagal membaca file database Drive');
+        } finally {
+          setIsSyncing(false);
+        }
+      } else {
+        setIsSyncing(false);
+        setDriveStatus('Login Google dibatalkan');
       }
-      map[h].studentCount += 1;
-      map[h].totalJuz += Number(st.completedJuz || 0);
-      map[h].setoranCount += records.filter((r) => r.studentId === st.id).length;
     });
-    return Object.values(map);
-  }, [students, records]);
+  };
 
-  // =========================================================================
-  // TAMPILAN 1: LOGIN KHUSUS KEPALA SEKOLAH
-  // =========================================================================
-  if (!principalUser) {
+  const handleRefreshData = () => {
+    handleConnectDrive();
+  };
+
+  // --- SIMPAN CATATAN PENGAWASAN PENGAMPU ---
+  const handleSimpanPengawasan = async (e) => {
+    e.preventDefault();
+    if (!pengampuForm.namaPengampu.trim()) return;
+
+    const recordBaru = {
+      id: Date.now().toString(),
+      ...pengampuForm,
+      dicatatOleh: currentUser?.name || 'Kepala Sekolah',
+      waktuCatat: new Date().toISOString()
+    };
+
+    const updatedDb = {
+      ...db,
+      pengawasanPengampu: [recordBaru, ...(db.pengawasanPengampu || [])]
+    };
+
+    setDb(updatedDb);
+    localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(updatedDb));
+    setPengampuForm({
+      tanggal: new Date().toISOString().split('T')[0],
+      namaPengampu: '',
+      halaqah: '',
+      status: 'Hadir Tepat Waktu',
+      catatan: ''
+    });
+
+    if (driveConnected) {
+      setIsSyncing(true);
+      requestDriveAccess(async (tokenRes) => {
+        if (tokenRes?.access_token) {
+          try {
+            const latestRemote = await loadDatabaseFromDrive(tokenRes.access_token);
+            const safeMerged = {
+              ...DEFAULT_DB,
+              ...(latestRemote || {}),
+              pengawasanPengampu: updatedDb.pengawasanPengampu
+            };
+            await saveDatabaseToDrive(tokenRes.access_token, safeMerged);
+            setDb(safeMerged);
+            localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(safeMerged));
+            setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+          } catch (err) {
+            console.error('Gagal menyimpan ke Drive:', err);
+          }
+        }
+        setIsSyncing(false);
+      });
+    }
+  };
+
+  // --- EKSPOR EXCEL (CSV) ---
+  const handleExportCSV = () => {
+    const rows = [
+      ['No', 'Nama Santri', 'Halaqah', 'Pengampu / Musyrif', 'Hafalan Terakhir', 'Total Juz', 'Status']
+    ];
+    (db.santri || []).forEach((s, idx) => {
+      rows.push([
+        idx + 1,
+        `"${s.nama || '-'}"`,
+        `"${s.halaqah || '-'}"`,
+        `"${s.musyrif || s.pengampu || '-'}"`,
+        `"${s.hafalanTerakhir || s.surahTerakhir || '-'}"`,
+        s.totalJuz || s.juz || 0,
+        `"${s.status || 'Aktif'}"`
+      ]);
+    });
+    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((e) => e.join(',')).join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `Laporan_Tahfidz_BinaSalam_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  // --- TAMPILAN LOGIN / DAFTAR KEPALA SEKOLAH ---
+  if (!currentUser) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-950 via-emerald-950 to-slate-900 flex items-center justify-center p-4 font-['Plus_Jakarta_Sans']">
-        <div className="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-white rounded-3xl shadow-2xl overflow-hidden border border-amber-500/20">
-          <div className="lg:col-span-5 bg-gradient-to-b from-slate-900 to-emerald-950 text-white p-8 lg:p-10 flex flex-col justify-between relative overflow-hidden">
-            <div className="absolute -right-16 -top-16 w-64 h-64 bg-amber-500/15 rounded-full blur-3xl" />
-            <div className="relative z-10">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-400/40 text-amber-300 text-xs font-bold tracking-wide mb-5">
-                <Sparkles className="w-3.5 h-3.5" />
-                EXECUTIVE PORTAL
-              </div>
-              <p className="text-amber-400 font-bold text-xs uppercase tracking-widest mb-1">
-                {PESANTREN_NAME}
+      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
+        <div className="max-w-4xl w-full bg-white rounded-2xl shadow-xl overflow-hidden grid grid-cols-1 md:grid-cols-2 border border-slate-200">
+          <div className="bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-900 p-8 text-white flex flex-col justify-between">
+            <div>
+              <span className="inline-block px-3 py-1 bg-emerald-700/60 border border-emerald-500/40 rounded-full text-xs font-semibold tracking-wider uppercase mb-4">
+                Executive Monitoring Portal
+              </span>
+              <p className="text-emerald-200 text-xs font-semibold tracking-widest uppercase">
+                Pesantren Bina Salam Hidayatullah
               </p>
-              <h1 className="text-2xl sm:text-3xl font-bold tracking-tight leading-snug mb-3">
-                Panel Pengawasan <span className="text-amber-400">Kepala Sekolah</span>
+              <h1 className="text-3xl font-bold mt-1 leading-tight">
+                Panel Pengawasan Kepala Sekolah
               </h1>
-              <p className="text-slate-300 text-sm leading-relaxed">
+              <p className="text-emerald-100/90 text-sm mt-3 leading-relaxed">
                 Aplikasi khusus pimpinan untuk memantau perkembangan hafalan seluruh santri lintas halaqah dan kedisiplinan pengampu.
               </p>
-            </div>
 
-            <div className="relative z-10 my-8 space-y-4">
-              <div className="flex items-start gap-3">
-                <div className="p-2 rounded-xl bg-emerald-900/80 text-amber-400 shrink-0">
-                  <BarChart3 className="w-5 h-5" />
+              <div className="mt-8 space-y-4">
+                <div className="flex items-start gap-3">
+                  <div className="p-2 bg-emerald-800/80 rounded-lg border border-emerald-600/40">
+                    <BookOpen className="w-5 h-5 text-amber-300" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-sm">Pantau Seluruh Halaqah Otomatis</h3>
+                    <p className="text-xs text-emerald-200/80">
+                      Terhubung langsung ke Google Drive database mutabaah tanpa mengganggu input musyrif.
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-white">Pantau Seluruh Halaqah Otomatis</h3>
-                  <p className="text-xs text-slate-300/80 mt-0.5">
-                    Terhubung langsung ke Google Drive Pesantren tanpa perlu meminta kiriman rekap manual dari ustadz.
-                  </p>
+
+                <div className="flex items-start gap-3">
+                  <div className="p-2 bg-emerald-800/80 rounded-lg border border-emerald-600/40">
+                    <UserCheck className="w-5 h-5 text-amber-300" />
+                  </div>
+                  <div>
+                    <h3 className="font-semibold text-sm">Evaluasi Kehadiran Pengampu</h3>
+                    <p className="text-xs text-emerald-200/80">
+                      Catatan supervisi dan kehadiran musyrif dikelola eksklusif oleh Kepala Sekolah.
+                    </p>
+                  </div>
                 </div>
               </div>
-
-              <div className="flex items-start gap-3">
-                <div className="p-2 rounded-xl bg-emerald-900/80 text-amber-400 shrink-0">
-                  <CalendarCheck className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-white">Evaluasi Kehadiran Pengampu</h3>
-                  <p className="text-xs text-slate-300/80 mt-0.5">
-                    Catatan kehadiran & pengganti (badal) ustadz hanya dapat dilihat dan dikelola oleh Kepala Sekolah.
-                  </p>
-                </div>
-              </div>
             </div>
 
-            <div className="relative z-10 pt-5 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
-              <span>Akses Terbatas Pimpinan</span>
-              <span className="font-['Amiri'] text-base text-amber-300">كُلُّكُمْ رَاعٍ</span>
+            <div className="pt-6 border-t border-emerald-700/50 text-xs text-emerald-300">
+              Sistem Informasi Tahfidz Terpadu • Bina Salam
             </div>
           </div>
 
-          <div className="lg:col-span-7 p-8 lg:p-12 flex flex-col justify-center bg-white">
-            <div className="max-w-md w-full mx-auto">
-              <div className="grid grid-cols-2 p-1 bg-slate-100 rounded-xl mb-7">
-                <button
-                  type="button"
-                  onClick={() => { setAuthMode('login'); setAuthError(''); }}
-                  className={`py-2.5 text-sm font-semibold rounded-lg transition cursor-pointer ${
-                    authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Masuk Pimpinan
-                </button>
-                <button
-                  type="button"
-                  onClick={() => { setAuthMode('register'); setAuthError(''); }}
-                  className={`py-2.5 text-sm font-semibold rounded-lg transition cursor-pointer ${
-                    authMode === 'register' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
-                  }`}
-                >
-                  Daftar Akun Kepsek
-                </button>
+          <div className="p-8 flex flex-col justify-center">
+            <div className="flex gap-2 bg-slate-100 p-1 rounded-xl mb-6">
+              <button
+                type="button"
+                onClick={() => { setAuthMode('login'); setAuthError(''); }}
+                className={`flex-1 py-2 text-sm font-semibold rounded-lg transition ${
+                  authMode === 'login' ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                Masuk Pimpinan
+              </button>
+              <button
+                type="button"
+                onClick={() => { setAuthMode('register'); setAuthError(''); }}
+                className={`flex-1 py-2 text-sm font-semibold rounded-lg transition ${
+                  authMode === 'register' ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-600'
+                }`}
+              >
+                Daftar Akun Kepsek
+              </button>
+            </div>
+
+            <h2 className="text-xl font-bold text-slate-800 mb-1">
+              {authMode === 'login' ? 'Login Kepala Sekolah' : 'Registrasi Akun Pimpinan'}
+            </h2>
+            <p className="text-xs text-slate-500 mb-5">
+              {authMode === 'login'
+                ? 'Masukkan kredensial akun Kepala Sekolah Anda.'
+                : 'Buat akun lokal untuk mengakses panel pengawasan.'}
+            </p>
+
+            {authError && (
+              <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+                {authError}
               </div>
+            )}
 
-              <h2 className="text-xl font-bold text-slate-900">
-                {authMode === 'login' ? 'Login Kepala Sekolah' : 'Registrasi Kepala Sekolah'}
-              </h2>
-              <p className="text-xs text-slate-500 mt-1 mb-6">{PESANTREN_NAME}</p>
-
-              {authError && (
-                <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-medium">
-                  {authError}
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              {authMode === 'register' && (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap & Gelar</label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Contoh: Ustadz Ahmad Fauzi, S.Pd."
+                    value={authForm.name}
+                    onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
+                  />
                 </div>
               )}
 
-              <form onSubmit={handleAuthSubmit} className="space-y-4">
-                {authMode === 'register' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 uppercase mb-1.5">
-                      Nama Lengkap & Gelar Kepala Sekolah
-                    </label>
-                    <div className="relative">
-                      <User className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                      <input
-                        type="text"
-                        required
-                        placeholder="Contoh: Ustadz H. Abdullah, Lc."
-                        value={authForm.name}
-                        onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
-                        className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
-                      />
-                    </div>
-                  </div>
-                )}
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Email Pimpinan</label>
+                <input
+                  type="email"
+                  required
+                  placeholder="kepsek@binasalam.sch.id"
+                  value={authForm.email}
+                  onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
+                />
+              </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1.5">
-                    Email Kepala Sekolah
-                  </label>
-                  <div className="relative">
-                    <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                    <input
-                      type="email"
-                      required
-                      placeholder="kepsek@binasalam.id"
-                      value={authForm.email}
-                      onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
-                      className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
-                    />
-                  </div>
-                </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi</label>
+                <input
+                  type="password"
+                  required
+                  placeholder="••••••••"
+                  value={authForm.password}
+                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
+                />
+              </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 uppercase mb-1.5">
-                    Kata Sandi
-                  </label>
-                  <div className="relative">
-                    <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      required
-                      placeholder="Minimal 6 karakter"
-                      value={authForm.password}
-                      onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                      className="w-full pl-10 pr-11 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-700"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3.5 top-3 text-slate-400"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  className="w-full mt-2 py-3 px-4 bg-slate-900 hover:bg-emerald-950 text-white font-semibold text-sm rounded-xl shadow-lg flex items-center justify-center gap-2 transition cursor-pointer"
-                >
-                  {authMode === 'login' ? 'Buka Panel Pengawasan' : 'Simpan & Masuk'}
-                  <ChevronRight className="w-4 h-4" />
-                </button>
-              </form>
-            </div>
+              <button
+                type="submit"
+                className="w-full py-3 bg-emerald-800 hover:bg-emerald-900 text-white font-semibold rounded-xl text-sm shadow-md transition flex items-center justify-center gap-2"
+              >
+                <span>{authMode === 'login' ? 'Buka Panel Pengawasan' : 'Simpan & Masuk Panel'}</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </form>
           </div>
         </div>
       </div>
     );
   }
 
-  // =========================================================================
-  // TAMPILAN 2: EXECUTIVE DASHBOARD KEPALA SEKOLAH
-  // =========================================================================
-  const halaqahList = ['Semua', ...new Set(students.map((s) => s.halaqah))];
-  const filteredStudents = students.filter((s) => {
-    const matchSearch = s.name.toLowerCase().includes(searchQuery.toLowerCase()) || (s.nis || '').includes(searchQuery);
-    const matchHalaqah = selectedHalaqah === 'Semua' || s.halaqah === selectedHalaqah;
-    return matchSearch && matchHalaqah;
-  });
-
-  const periodRecords = records.filter((r) => r.date >= reportStartDate && r.date <= reportEndDate);
-  const periodAttendances = attendances.filter((a) => a.date >= reportStartDate && a.date <= reportEndDate);
-
-  const ustadzSummaryList = useMemo(() => {
-    const map = {};
-    periodAttendances.forEach((att) => {
-      const key = `${att.ustadzName}__${att.halaqah}`;
-      if (!map[key]) {
-        map[key] = { ustadzName: att.ustadzName, halaqah: att.halaqah, hadir: 0, badal: 0, izin: 0, sakit: 0, total: 0 };
-      }
-      map[key].total += 1;
-      if (att.status === 'Hadir') map[key].hadir += 1;
-      else if (att.status === 'Badal') map[key].badal += 1;
-      else if (att.status === 'Izin') map[key].izin += 1;
-      else if (att.status === 'Sakit') map[key].sakit += 1;
-    });
-    return Object.values(map);
-  }, [periodAttendances]);
-
+  // --- TAMPILAN DASHBOARD UTAMA KEPALA SEKOLAH ---
   return (
-    <div className="min-h-screen bg-slate-50 font-['Plus_Jakarta_Sans'] text-slate-800 pb-20">
-      {/* Header Pimpinan */}
-      <header className="bg-slate-950 text-white sticky top-0 z-30 shadow-md border-b border-amber-500/25 print:hidden">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-slate-50 text-slate-800">
+      {/* HEADER */}
+      <header className="bg-emerald-950 text-white shadow-md sticky top-0 z-30 print:hidden">
+        <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-slate-950 font-bold shrink-0">
-              <ShieldCheck className="w-5 h-5" />
+            <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
+              <ShieldCheck className="w-6 h-6 text-amber-400" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="font-bold text-sm sm:text-base leading-tight text-white">
-                  {PESANTREN_NAME}
-                </h1>
-                <span className="hidden sm:inline-block px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-400/30">
-                  PANEL KEPALA SEKOLAH
+                <h1 className="font-bold text-base sm:text-lg leading-tight">Monitoring Kepala Sekolah</h1>
+                <span className="hidden sm:inline-block px-2 py-0.5 text-[10px] font-bold bg-amber-500 text-emerald-950 rounded-full">
+                  EXECUTIVE
                 </span>
               </div>
-              <p className="text-xs text-slate-400">
-                Pimpinan: <span className="text-amber-300 font-medium">{principalUser.name}</span>
-              </p>
+              <p className="text-xs text-emerald-300">Pesantren Bina Salam Hidayatullah • {currentUser.name}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            {syncStatus === 'disconnected' ? (
+          <div className="flex items-center gap-2 flex-wrap">
+            <button
+              onClick={handleConnectDrive}
+              disabled={isSyncing}
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-sm ${
+                driveConnected
+                  ? 'bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500'
+                  : 'bg-amber-500 hover:bg-amber-400 text-emerald-950'
+              }`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+              <span>{driveConnected ? 'Drive Terhubung' : 'Hubungkan Drive Pesantren'}</span>
+            </button>
+
+            {driveConnected && (
               <button
-                onClick={triggerConnectDrive}
-                className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold shadow-sm cursor-pointer"
+                onClick={handleRefreshData}
+                title="Tarik data terbaru dari musyrif"
+                className="p-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-emerald-200 border border-emerald-700"
               >
-                <CloudOff className="w-4 h-4" />
-                <span>Hubungkan Drive Pesantren</span>
+                <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
               </button>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs">
-                  <Cloud className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-slate-200 hidden md:inline">
-                    Terhubung {lastSynced ? `(${lastSynced})` : ''}
-                  </span>
-                </div>
-                <button
-                  onClick={pullLatestFromDrive}
-                  title="Tarik Data Terbaru dari Semua Halaqah"
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-800 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                  <span className="hidden sm:inline">Perbarui Data</span>
-                </button>
-              </div>
             )}
 
             <button
               onClick={handleLogout}
-              title="Keluar"
-              className="p-2 rounded-xl bg-slate-900 hover:bg-rose-600 text-slate-300 hover:text-white transition cursor-pointer"
+              className="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 text-rose-200 text-xs font-medium flex items-center gap-1.5 border border-rose-800/50"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar</span>
             </button>
           </div>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="bg-slate-900/90 border-t border-slate-800">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex gap-1 overflow-x-auto">
-            {[
-              { id: 'overview', label: 'Ikhtisar Pesantren', icon: BarChart3 },
-              { id: 'santri', label: 'Progres Seluruh Santri', icon: Users },
-              { id: 'pengampu', label: 'Pengamatan Pengampu', icon: CalendarCheck },
-              { id: 'laporan', label: 'Cetak & Rekap Resmi', icon: Award },
-            ].map((tab) => {
-              const Icon = tab.icon;
-              const active = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center gap-2 px-4 py-3 text-xs sm:text-sm font-semibold border-b-2 whitespace-nowrap transition cursor-pointer ${
-                    active
-                      ? 'border-amber-400 text-amber-300 bg-slate-950/60'
-                      : 'border-transparent text-slate-400 hover:text-white'
-                  }`}
-                >
-                  <Icon className="w-4 h-4" />
-                  {tab.label}
-                </button>
-              );
-            })}
+        {/* STATUS BAR */}
+        <div className="bg-emerald-900/70 border-t border-emerald-800/80 px-4 py-1.5 text-[11px] text-emerald-200">
+          <div className="max-w-7xl mx-auto flex items-center justify-between">
+            <span>Status Database: <strong>{driveStatus}</strong></span>
+            {lastSyncTime && <span>Sinkronisasi terakhir: {lastSyncTime}</span>}
           </div>
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-        {syncStatus === 'disconnected' && (
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3">
-            <div className="text-xs text-amber-950">
-              <strong>Hubungkan Google Drive Pesantren:</strong> Klik tombol di samping dan masuk menggunakan akun Gmail Drive Tahfidz Pesantren agar seluruh setoran santri dari aplikasi para musyrif langsung tampil di sini.
-            </div>
-            <button
-              onClick={triggerConnectDrive}
-              className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-xs font-bold cursor-pointer"
-            >
-              Sambungkan Sekarang
-            </button>
-          </div>
-        )}
-
-        {/* TAB 1: IKHTISAR PESANTREN & PERFORMA PER HALAQAH */}
-        {activeTab === 'overview' && (
-          <>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <p className="text-xs font-semibold text-slate-400 uppercase">Total Santri Tahfidz</p>
-                <p className="text-2xl sm:text-3xl font-bold text-slate-900 mt-1">{stats.totalStudents}</p>
-                <p className="text-xs text-emerald-700 font-medium mt-1">Tersebar di {halaqahBreakdown.length} halaqah</p>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <p className="text-xs font-semibold text-slate-400 uppercase">Setoran Masuk Hari Ini</p>
-                <p className="text-2xl sm:text-3xl font-bold text-emerald-800 mt-1">{stats.todaySetoran}</p>
-                <p className="text-xs text-slate-500 mt-1">Ziyadah & Muraja'ah</p>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <p className="text-xs font-semibold text-slate-400 uppercase">Rata-rata Capaian</p>
-                <p className="text-2xl sm:text-3xl font-bold text-amber-600 mt-1">{stats.avgJuz} <span className="text-sm font-normal text-slate-500">Juz</span></p>
-                <p className="text-xs text-slate-500 mt-1">Seluruh santri aktif</p>
-              </div>
-              <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <p className="text-xs font-semibold text-slate-400 uppercase">Kehadiran Pengampu</p>
-                <p className="text-2xl sm:text-3xl font-bold text-sky-700 mt-1">{stats.attendanceRate}%</p>
-                <p className="text-xs text-slate-500 mt-1">Dari {attendances.length} sesi teramati</p>
-              </div>
-            </div>
-
-            {/* Perbandingan Progres Tiap Halaqah */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-5 border-b border-slate-100 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Layers className="w-5 h-5 text-emerald-800" />
-                  <div>
-                    <h2 className="font-bold text-slate-900 text-sm sm:text-base">Perbandingan Capaian Lintas Halaqah</h2>
-                    <p className="text-xs text-slate-500">Evaluasi keaktifan dan rata-rata hafalan setiap kelompok halaqah</p>
-                  </div>
-                </div>
-              </div>
-
-              {halaqahBreakdown.length === 0 ? (
-                <div className="p-10 text-center text-xs text-slate-400">
-                  Belum ada data halaqah. Pastikan sudah terhubung ke Google Drive Pesantren.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 p-5">
-                  {halaqahBreakdown.map((h) => {
-                    const avg = h.studentCount > 0 ? (h.totalJuz / h.studentCount).toFixed(1) : '0.0';
-                    return (
-                      <div key={h.halaqah} className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-slate-900 text-sm">{h.halaqah}</span>
-                          <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-800 text-[11px] font-bold">
-                            {h.studentCount} Santri
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between text-xs text-slate-600 pt-1">
-                          <span>Rata-rata Hafalan:</span>
-                          <strong className="text-emerald-800">{avg} Juz</strong>
-                        </div>
-                        <div className="flex items-center justify-between text-xs text-slate-600">
-                          <span>Total Setoran Tercatat:</span>
-                          <strong className="text-slate-900">{h.setoranCount} Kali</strong>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Aktivitas Setoran Terbaru dari Semua Pengampu */}
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-5 border-b border-slate-100">
-                <h2 className="font-bold text-slate-900 text-sm sm:text-base">Log Setoran Terbaru Semua Halaqah</h2>
-                <p className="text-xs text-slate-500">Pemantauan langsung setoran santri yang diinput oleh para musyrif</p>
-              </div>
-              {records.length === 0 ? (
-                <div className="p-10 text-center">
-                  <BookOpen className="w-8 h-8 text-slate-300 mx-auto mb-2" />
-                  <p className="text-xs text-slate-500">Belum ada setoran tercatat.</p>
-                </div>
-              ) : (
-                <div className="divide-y divide-slate-100">
-                  {records.slice(0, 12).map((rec) => {
-                    const st = students.find((s) => s.id === rec.studentId);
-                    return (
-                      <div key={rec.id} className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-slate-900 text-sm">{st ? st.name : 'Santri'}</span>
-                            <span className="text-[11px] px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-medium">
-                              {st ? st.halaqah : '-'}
-                            </span>
-                            <span className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
-                              rec.type === 'Ziyadah' ? 'bg-emerald-50 text-emerald-700' : 'bg-indigo-50 text-indigo-700'
-                            }`}>
-                              {rec.type}
-                            </span>
-                            <span className="text-xs text-slate-400">• {rec.date}</span>
-                          </div>
-                          <p className="text-xs text-slate-700 mt-1">{formatRecordDetail(rec)}</p>
-                        </div>
-                        <span className={`self-start sm:self-center px-3 py-1 rounded-full text-xs font-semibold border ${PREDIKAT_BADGE[rec.predikat] || 'bg-slate-100'}`}>
-                          {rec.predikat}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </>
-        )}
-
-        {/* TAB 2: PROGRES SELURUH SANTRI (VIEW PEMANTAUAN) */}
-        {activeTab === 'santri' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 max-w-xs">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
-                <input
-                  type="text"
-                  placeholder="Cari nama santri / NIS..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-9 pr-3 py-2 bg-white border border-slate-200 rounded-xl text-sm"
-                />
-              </div>
-              <select
-                value={selectedHalaqah}
-                onChange={(e) => setSelectedHalaqah(e.target.value)}
-                className="px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium"
+      {/* NAVIGASI TAB */}
+      <div className="max-w-7xl mx-auto px-4 pt-5 print:hidden">
+        <div className="flex gap-2 overflow-x-auto pb-2">
+          {[
+            { id: 'ringkasan', label: 'Ringkasan & Capaian Santri', icon: BookOpen },
+            { id: 'pengampu', label: 'Pengawasan & Kehadiran Pengampu', icon: UserCheck },
+            { id: 'laporan', label: 'Cetak & Rekap Resmi', icon: Printer }
+          ].map((tab) => {
+            const Icon = tab.icon;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition ${
+                  activeTab === tab.id
+                    ? 'bg-emerald-900 text-white shadow-sm'
+                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                }`}
               >
-                {halaqahList.map((h) => (
-                  <option key={h} value={h}>{h}</option>
-                ))}
-              </select>
+                <Icon className="w-4 h-4" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* KONTEN UTAMA */}
+      <main className="max-w-7xl mx-auto px-4 py-6">
+        {/* KARTU STATISTIK */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6 print:hidden">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+              <span>Total Santri Aktif</span>
+              <Users className="w-4 h-4 text-emerald-700" />
             </div>
-
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-4 sm:px-6 border-b border-slate-100">
-                <h3 className="font-bold text-slate-900 text-sm sm:text-base">
-                  Monitoring Hafalan Seluruh Santri ({filteredStudents.length} Santri)
-                </h3>
-                <p className="text-xs text-slate-500">Data tersinkron otomatis dari catatan para musyrif halaqah.</p>
-              </div>
-
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[820px]">
-                  <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
-                      <th className="py-3.5 px-4 w-12 text-center">No</th>
-                      <th className="py-3.5 px-4 min-w-[210px]">Identitas & Capaian Santri</th>
-                      <th className="py-3.5 px-4 min-w-[260px]">Riwayat Ziyadah Terbaru</th>
-                      <th className="py-3.5 px-4 min-w-[260px]">Riwayat Muraja'ah Terbaru</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm align-top">
-                    {filteredStudents.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="py-10 text-center text-slate-400 text-xs">
-                          Tidak ada data santri yang ditampilkan.
-                        </td>
-                      </tr>
-                    ) : (
-                      filteredStudents.map((st, idx) => {
-                        const pct = Math.min(100, Math.round(((st.completedJuz || 0) / (st.targetJuz || 30)) * 100));
-                        const stRecs = records.filter((r) => r.studentId === st.id);
-                        const ziyadahList = stRecs.filter((r) => r.type === 'Ziyadah');
-                        const murajaahList = stRecs.filter((r) => r.type !== 'Ziyadah');
-
-                        return (
-                          <tr key={st.id} className="hover:bg-slate-50/70">
-                            <td className="py-4 px-4 text-center font-semibold text-slate-400">{idx + 1}</td>
-                            <td className="py-4 px-4 space-y-2">
-                              <div className="font-bold text-slate-900">{st.name}</div>
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="text-[11px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200">
-                                  {st.halaqah}
-                                </span>
-                                <span className="text-[11px] text-slate-500">NIS: {st.nis || '-'}</span>
-                              </div>
-                              <div>
-                                <div className="flex justify-between text-[11px] font-semibold mb-1">
-                                  <span className="text-slate-500">Capaian</span>
-                                  <span className="text-emerald-800">{st.completedJuz} / {st.targetJuz} Juz ({pct}%)</span>
-                                </div>
-                                <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                                  <div className="h-full bg-emerald-700 rounded-full" style={{ width: `${pct}%` }} />
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="py-4 px-4">
-                              {ziyadahList.length === 0 ? (
-                                <span className="text-xs text-slate-400 italic">Belum ada ziyadah</span>
-                              ) : (
-                                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                                  {ziyadahList.map((rec) => (
-                                    <div key={rec.id} className="p-2 rounded-xl bg-emerald-50/60 border border-emerald-100 text-xs">
-                                      <div className="flex justify-between font-bold text-[11px] text-emerald-900">
-                                        <span>{rec.date}</span>
-                                        <span>{rec.predikat}</span>
-                                      </div>
-                                      <div className="text-slate-700 text-[11px] mt-0.5">{formatRecordDetail(rec)}</div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-
-                            <td className="py-4 px-4">
-                              {murajaahList.length === 0 ? (
-                                <span className="text-xs text-slate-400 italic">Belum ada muraja'ah</span>
-                              ) : (
-                                <div className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
-                                  {murajaahList.map((rec) => (
-                                    <div key={rec.id} className="p-2 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs">
-                                      <div className="flex justify-between font-bold text-[11px] text-indigo-900">
-                                        <span>{rec.date}</span>
-                                        <span>{rec.predikat}</span>
-                                      </div>
-                                      <div className="text-slate-700 text-[11px] mt-0.5">{formatRecordDetail(rec)}</div>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.totalSantri}</p>
+            <p className="text-[11px] text-slate-400 mt-1">Tersebar di {Math.max(0, daftarHalaqah.length - 1)} halaqah</p>
           </div>
-        )}
 
-        {/* TAB 3: PENGAMATAN KEHADIRAN PENGAMPU HALAQAH */}
-        {activeTab === 'pengampu' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-sm p-6 h-fit">
-              <div className="flex items-center gap-2 mb-1">
-                <CalendarCheck className="w-5 h-5 text-emerald-800" />
-                <h2 className="font-bold text-slate-900 text-base">Catat Pengamatan Pengampu</h2>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+              <span>Total Riwayat Setoran</span>
+              <TrendingUp className="w-4 h-4 text-blue-600" />
+            </div>
+            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.totalSetoran}</p>
+            <p className="text-[11px] text-slate-400 mt-1">Seluruh catatan mutabaah</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+              <span>Setoran Hari Ini</span>
+              <Calendar className="w-4 h-4 text-amber-600" />
+            </div>
+            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.setoranHariIni}</p>
+            <p className="text-[11px] text-slate-400 mt-1">Aktivitas masuk hari ini</p>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+              <span>Capaian &ge; 1 Juz</span>
+              <Award className="w-4 h-4 text-emerald-600" />
+            </div>
+            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.santriTuntasTarget}</p>
+            <p className="text-[11px] text-slate-400 mt-1">Santri melampaui 1 juz</p>
+          </div>
+        </div>
+
+        {/* TAB 1: RINGKASAN & CAPAIAN SANTRI */}
+        {activeTab === 'ringkasan' && (
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="font-bold text-base text-slate-800">Pemantauan Hafalan Santri Lintas Halaqah</h2>
+                <p className="text-xs text-slate-500">Data otomatis disinkronkan dari input harian para ustadz/musyrif.</p>
               </div>
-              <p className="text-xs text-slate-500 mb-5">
-                Formulir khusus Kepala Sekolah untuk mencatat kehadiran & kedisiplinan ustadz halaqah.
-              </p>
 
-              <form onSubmit={handleAddAttendance} className="space-y-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Ustadz / Pengampu *</label>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="text"
-                    required
-                    placeholder="Contoh: Ustadz Ahmad Fauzi"
-                    value={attendanceForm.ustadzName}
-                    onChange={(e) => setAttendanceForm({ ...attendanceForm, ustadzName: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                    placeholder="Cari santri / pengampu..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-600 outline-none"
                   />
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Kelompok Halaqah</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Halaqah Abu Bakar"
-                      value={attendanceForm.halaqah}
-                      onChange={(e) => setAttendanceForm({ ...attendanceForm, halaqah: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Tanggal</label>
-                    <input
-                      type="date"
-                      required
-                      value={attendanceForm.date}
-                      onChange={(e) => setAttendanceForm({ ...attendanceForm, date: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
-                    />
-                  </div>
+                <select
+                  value={filterHalaqah}
+                  onChange={(e) => setFilterHalaqah(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white font-medium outline-none"
+                >
+                  {daftarHalaqah.map((h) => (
+                    <option key={h} value={h}>
+                      {h === 'SEMUA' ? 'Semua Halaqah' : `Halaqah ${h}`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {santriFiltered.length === 0 ? (
+              <div className="p-10 text-center">
+                <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" />
+                <h3 className="font-semibold text-sm text-slate-700">Belum Ada Data Santri Ditampilkan</h3>
+                <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
+                  Klik tombol <strong>Hubungkan Drive Pesantren</strong> di pojok kanan atas menggunakan akun Gmail Drive yang sama dengan aplikasi musyrif untuk menarik seluruh data santri.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
+                      <th className="py-3 px-4">No</th>
+                      <th className="py-3 px-4">Nama Santri</th>
+                      <th className="py-3 px-4">Halaqah</th>
+                      <th className="py-3 px-4">Pengampu</th>
+                      <th className="py-3 px-4">Hafalan Terakhir</th>
+                      <th className="py-3 px-4">Total Juz</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs">
+                    {santriFiltered.map((s, idx) => (
+                      <tr key={s.id || idx} className="hover:bg-slate-50/80">
+                        <td className="py-3 px-4 text-slate-500">{idx + 1}</td>
+                        <td className="py-3 px-4 font-semibold text-slate-800">{s.nama || '-'}</td>
+                        <td className="py-3 px-4">
+                          <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 font-medium text-[11px]">
+                            {s.halaqah || 'Umum'}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-slate-600">{s.musyrif || s.pengampu || '-'}</td>
+                        <td className="py-3 px-4 text-slate-700">{s.hafalanTerakhir || s.surahTerakhir || '-'}</td>
+                        <td className="py-3 px-4 font-bold text-emerald-800">{s.totalJuz || s.juz || 0} Juz</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: PENGAWASAN PENGAMPU */}
+        {activeTab === 'pengampu' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm h-fit">
+              <h3 className="font-bold text-base text-slate-800 mb-1">Catat Supervisi Pengampu</h3>
+              <p className="text-xs text-slate-500 mb-4">Evaluasi kehadiran & kedisiplinan ustadz pengampu halaqah.</p>
+
+              <form onSubmit={handleSimpanPengawasan} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tanggal Pengamatan</label>
+                  <input
+                    type="date"
+                    required
+                    value={pengampuForm.tanggal}
+                    onChange={(e) => setPengampuForm({ ...pengampuForm, tanggal: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                  />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Waktu / Sesi Halaqah</label>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Ustadz / Pengampu</label>
+                  <input
+                    type="text"
+                    required
+                    list="list-pengampu"
+                    placeholder="Ketik atau pilih nama ustadz..."
+                    value={pengampuForm.namaPengampu}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const match = daftarPengampuUnik.find((p) => p.nama === val);
+                      setPengampuForm({
+                        ...pengampuForm,
+                        namaPengampu: val,
+                        halaqah: match ? match.halaqah : pengampuForm.halaqah
+                      });
+                    }}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                  />
+                  <datalist id="list-pengampu">
+                    {daftarPengampuUnik.map((p, idx) => (
+                      <option key={idx} value={p.nama} />
+                    ))}
+                  </datalist>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Halaqah Binaan</label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: Halaqah Abu Bakar"
+                    value={pengampuForm.halaqah}
+                    onChange={(e) => setPengampuForm({ ...pengampuForm, halaqah: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Status Kehadiran</label>
                   <select
-                    value={attendanceForm.session}
-                    onChange={(e) => setAttendanceForm({ ...attendanceForm, session: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                    value={pengampuForm.status}
+                    onChange={(e) => setPengampuForm({ ...pengampuForm, status: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
                   >
-                    <option value="Ba'da Subuh">Ba'da Subuh</option>
-                    <option value="Pagi / Dhuha">Pagi / Dhuha</option>
-                    <option value="Ba'da Ashar">Ba'da Ashar</option>
-                    <option value="Ba'da Maghrib">Ba'da Maghrib</option>
-                    <option value="Ba'da Isya">Ba'da Isya</option>
+                    <option value="Hadir Tepat Waktu">Hadir Tepat Waktu</option>
+                    <option value="Hadir Terlambat">Hadir Terlambat</option>
+                    <option value="Izin / Digantikan Badal">Izin / Digantikan Badal</option>
+                    <option value="Tidak Hadir Tanpa Keterangan">Tidak Hadir Tanpa Keterangan</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1.5">Status Kehadiran</label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {ATTENDANCE_STATUS.map((st) => (
-                      <button
-                        type="button"
-                        key={st.value}
-                        onClick={() => setAttendanceForm({ ...attendanceForm, status: st.value })}
-                        className={`p-2.5 rounded-xl border text-left text-xs font-semibold transition cursor-pointer ${
-                          attendanceForm.status === st.value
-                            ? 'border-emerald-700 bg-emerald-50 text-emerald-900 ring-1 ring-emerald-700'
-                            : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                        }`}
-                      >
-                        {st.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {attendanceForm.status === 'Badal' && (
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Ustadz Pengganti (Badal)</label>
-                    <input
-                      type="text"
-                      required
-                      placeholder="Masukkan nama pengganti..."
-                      value={attendanceForm.substituteName}
-                      onChange={(e) => setAttendanceForm({ ...attendanceForm, substituteName: e.target.value })}
-                      className="w-full px-3.5 py-2.5 bg-sky-50 border border-sky-200 rounded-xl text-sm"
-                    />
-                  </div>
-                )}
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Catatan Supervisi Kepala Sekolah</label>
-                  <input
-                    type="text"
-                    placeholder="Contoh: Hadir tepat waktu, penyimakan tartil sangat baik..."
-                    value={attendanceForm.notes}
-                    onChange={(e) => setAttendanceForm({ ...attendanceForm, notes: e.target.value })}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm"
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">Catatan Supervisi Kepsek</label>
+                  <textarea
+                    rows="3"
+                    placeholder="Catatan pembinaan, ketertiban halaqah, dll..."
+                    value={pengampuForm.catatan}
+                    onChange={(e) => setPengampuForm({ ...pengampuForm, catatan: e.target.value })}
+                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full py-3 rounded-xl bg-slate-900 hover:bg-emerald-950 text-white font-semibold text-sm shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold rounded-xl transition"
                 >
-                  <CheckCircle2 className="w-4 h-4" />
-                  Simpan Catatan Pengamatan
+                  Simpan Catatan Pengawasan
                 </button>
               </form>
             </div>
 
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-5 border-b border-slate-100">
-                <h3 className="font-bold text-slate-900 text-base">Riwayat Supervisi Pengampu Halaqah</h3>
-                <p className="text-xs text-slate-500">Total {attendances.length} sesi pengamatan tercatat</p>
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="p-5 border-b border-slate-200">
+                <h3 className="font-bold text-base text-slate-800">Riwayat Pengawasan & Kehadiran Pengampu</h3>
+                <p className="text-xs text-slate-500">Hanya dapat dilihat dan diisi oleh Kepala Sekolah.</p>
               </div>
 
-              {attendances.length === 0 ? (
-                <div className="p-12 text-center">
-                  <Clock className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-                  <p className="text-sm font-semibold text-slate-700">Belum ada data pengamatan</p>
-                  <p className="text-xs text-slate-400 mt-1">Gunakan formulir di samping untuk mencatat kehadiran ustadz.</p>
+              {(db.pengawasanPengampu || []).length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-500">
+                  Belum ada catatan pengawasan pengampu yang tersimpan.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
-                        <th className="py-3 px-4">Tanggal & Sesi</th>
-                        <th className="py-3 px-4">Ustadz & Halaqah</th>
-                        <th className="py-3 px-4">Status</th>
-                        <th className="py-3 px-4 text-right">Aksi</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-xs">
-                      {attendances.map((att) => {
-                        const stObj = ATTENDANCE_STATUS.find((s) => s.value === att.status) || ATTENDANCE_STATUS[0];
-                        return (
-                          <tr key={att.id} className="hover:bg-slate-50">
-                            <td className="py-3.5 px-4">
-                              <div className="font-bold text-slate-800">{att.date}</div>
-                              <div className="text-slate-500">{att.session}</div>
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <div className="font-semibold text-slate-900">{att.ustadzName}</div>
-                              <div className="text-slate-500">{att.halaqah}</div>
-                              {att.substituteName && (
-                                <div className="text-sky-700 font-medium mt-0.5">Badal: {att.substituteName}</div>
-                              )}
-                              {att.notes && <div className="text-slate-400 italic mt-0.5">"{att.notes}"</div>}
-                            </td>
-                            <td className="py-3.5 px-4">
-                              <span className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${stObj.badge}`}>
-                                {att.status}
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-4 text-right">
-                              <button
-                                onClick={() => handleDeleteAttendance(att.id)}
-                                className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg cursor-pointer"
-                              >
-                                <Trash2 className="w-4 h-4" />
-                              </button>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                <div className="divide-y divide-slate-100">
+                  {(db.pengawasanPengampu || []).map((item) => (
+                    <div key={item.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-sm text-slate-800">{item.namaPengampu}</span>
+                          {item.halaqah && (
+                            <span className="px-2 py-0.5 text-[11px] bg-slate-100 text-slate-600 rounded-md">
+                              {item.halaqah}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-500 mt-0.5">Tanggal: {item.tanggal}</p>
+                        {item.catatan && (
+                          <p className="text-xs text-slate-700 mt-1.5 bg-slate-50 p-2 rounded-lg border border-slate-100">
+                            "{item.catatan}"
+                          </p>
+                        )}
+                      </div>
+
+                      <span
+                        className={`px-3 py-1 rounded-full text-xs font-semibold w-fit ${
+                          item.status === 'Hadir Tepat Waktu'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : item.status === 'Tidak Hadir Tanpa Keterangan'
+                            ? 'bg-rose-100 text-rose-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {item.status}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
           </div>
         )}
 
-        {/* TAB 4: REKAP & CETAK LAPORAN RESMI */}
+        {/* TAB 3: CETAK & REKAP RESMI */}
         {activeTab === 'laporan' && (
-          <div className="space-y-6">
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-wrap items-end justify-between gap-4 print:hidden">
-              <div className="flex flex-wrap items-end gap-3">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Dari Tanggal</label>
-                  <input
-                    type="date"
-                    value={reportStartDate}
-                    onChange={(e) => setReportStartDate(e.target.value)}
-                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Sampai Tanggal</label>
-                  <input
-                    type="date"
-                    value={reportEndDate}
-                    onChange={(e) => setReportEndDate(e.target.value)}
-                    className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-semibold"
-                  />
-                </div>
+          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200 print:hidden">
+              <div>
+                <h2 className="font-bold text-base text-slate-800">Laporan Resmi Perkembangan Tahfidz</h2>
+                <p className="text-xs text-slate-500">Siap dicetak (PDF) atau diunduh ke format Excel (CSV) untuk arsip yayasan.</p>
               </div>
 
-              <div className="flex flex-wrap gap-2">
+              <div className="flex items-center gap-2">
                 <button
                   onClick={handleExportCSV}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl flex items-center gap-2"
                 >
-                  <FileSpreadsheet className="w-4 h-4 text-emerald-700" />
-                  Unduh Excel (CSV)
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>Unduh Excel (CSV)</span>
                 </button>
                 <button
                   onClick={() => window.print()}
-                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-emerald-950 text-white text-xs font-bold shadow-sm cursor-pointer"
+                  className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl flex items-center gap-2"
                 >
                   <Printer className="w-4 h-4" />
-                  Cetak / Simpan PDF
+                  <span>Cetak / Simpan PDF</span>
                 </button>
               </div>
             </div>
 
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6 sm:p-8 space-y-8 print:shadow-none print:border-none print:p-0">
-              <div className="border-b-2 border-slate-900 pb-4 text-center">
-                <p className="text-xs font-bold text-emerald-800 uppercase tracking-widest">
-                  LAPORAN SUPERVISI TAHFIDZ AL-QUR'AN & KINERJA PENGAMPU
-                </p>
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
-                  {PESANTREN_NAME.toUpperCase()}
-                </h2>
-                <p className="text-xs text-slate-500 mt-1">
-                  Periode: <strong>{reportStartDate}</strong> s/d <strong>{reportEndDate}</strong>
-                </p>
-              </div>
-
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm mb-3">A. Rekapitulasi Hafalan Santri</h3>
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-200 font-bold text-slate-700 uppercase">
-                        <th className="py-2.5 px-3 text-center w-10">No</th>
-                        <th className="py-2.5 px-3">Nama Santri</th>
-                        <th className="py-2.5 px-3">Halaqah</th>
-                        <th className="py-2.5 px-3">Capaian Juz</th>
-                        <th className="py-2.5 px-3 text-center">Ziyadah</th>
-                        <th className="py-2.5 px-3 text-center">Muraja'ah</th>
-                        <th className="py-2.5 px-3">Setoran Terakhir</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {students.map((st, i) => {
-                        const stRecs = periodRecords.filter((r) => r.studentId === st.id);
-                        const zCount = stRecs.filter((r) => r.type === 'Ziyadah').length;
-                        const mCount = stRecs.filter((r) => r.type !== 'Ziyadah').length;
-                        const lastRec = stRecs[0];
-                        return (
-                          <tr key={st.id}>
-                            <td className="py-2.5 px-3 text-center text-slate-500">{i + 1}</td>
-                            <td className="py-2.5 px-3 font-bold text-slate-900">{st.name}</td>
-                            <td className="py-2.5 px-3 text-slate-600">{st.halaqah}</td>
-                            <td className="py-2.5 px-3 font-semibold text-emerald-800">{st.completedJuz} / {st.targetJuz} Juz</td>
-                            <td className="py-2.5 px-3 text-center font-semibold text-emerald-700">{zCount}x</td>
-                            <td className="py-2.5 px-3 text-center font-semibold text-indigo-700">{mCount}x</td>
-                            <td className="py-2.5 px-3 text-slate-600">
-                              {lastRec ? `${lastRec.date} (${lastRec.type}: ${formatRecordDetail(lastRec)})` : '-'}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+            {/* KOP LAPORAN */}
+            <div className="mt-6">
+              <div className="text-center border-b-2 border-slate-800 pb-4 mb-6">
+                <div className="flex items-center justify-center gap-2 text-emerald-900 font-bold text-lg">
+                  <Building2 className="w-5 h-5" />
+                  <span>PESANTREN BINA SALAM HIDAYATULLAH</span>
                 </div>
+                <p className="text-xs text-slate-600 mt-1">
+                  LAPORAN REKAPITULASI CAPAIAN HAFALAN SANTRI & EVALUASI HALAQAH
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Dicetak pada: {new Date().toLocaleDateString('id-ID', { dateStyle: 'full' })}
+                </p>
               </div>
 
-              <div>
-                <h3 className="font-bold text-slate-900 text-sm mb-3">B. Rekapitulasi Kehadiran Pengampu Halaqah</h3>
-                <div className="overflow-x-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-slate-100 border-b border-slate-200 font-bold text-slate-700 uppercase">
-                        <th className="py-2.5 px-3 text-center w-10">No</th>
-                        <th className="py-2.5 px-3">Nama Ustadz / Pengampu</th>
-                        <th className="py-2.5 px-3">Halaqah</th>
-                        <th className="py-2.5 px-3 text-center">Hadir</th>
-                        <th className="py-2.5 px-3 text-center">Badal</th>
-                        <th className="py-2.5 px-3 text-center">Izin</th>
-                        <th className="py-2.5 px-3 text-center">Sakit</th>
-                        <th className="py-2.5 px-3 text-center">% Hadir</th>
+              <table className="w-full text-left border-collapse border border-slate-300 text-xs">
+                <thead>
+                  <tr className="bg-slate-100">
+                    <th className="border border-slate-300 py-2 px-3">No</th>
+                    <th className="border border-slate-300 py-2 px-3">Nama Santri</th>
+                    <th className="border border-slate-300 py-2 px-3">Halaqah</th>
+                    <th className="border border-slate-300 py-2 px-3">Pengampu</th>
+                    <th className="border border-slate-300 py-2 px-3">Hafalan Terakhir</th>
+                    <th className="border border-slate-300 py-2 px-3">Capaian</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(db.santri || []).length === 0 ? (
+                    <tr>
+                      <td colSpan="6" className="border border-slate-300 py-6 text-center text-slate-500">
+                        Belum ada data santri yang tersinkronisasi dari Google Drive.
+                      </td>
+                    </tr>
+                  ) : (
+                    (db.santri || []).map((s, idx) => (
+                      <tr key={s.id || idx}>
+                        <td className="border border-slate-300 py-2 px-3">{idx + 1}</td>
+                        <td className="border border-slate-300 py-2 px-3 font-semibold">{s.nama || '-'}</td>
+                        <td className="border border-slate-300 py-2 px-3">{s.halaqah || '-'}</td>
+                        <td className="border border-slate-300 py-2 px-3">{s.musyrif || s.pengampu || '-'}</td>
+                        <td className="border border-slate-300 py-2 px-3">{s.hafalanTerakhir || s.surahTerakhir || '-'}</td>
+                        <td className="border border-slate-300 py-2 px-3 font-bold">{s.totalJuz || s.juz || 0} Juz</td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {ustadzSummaryList.map((u, idx) => {
-                        const rate = u.total > 0 ? Math.round((u.hadir / u.total) * 100) : 0;
-                        return (
-                          <tr key={idx}>
-                            <td className="py-2.5 px-3 text-center text-slate-500">{idx + 1}</td>
-                            <td className="py-2.5 px-3 font-bold text-slate-900">{u.ustadzName}</td>
-                            <td className="py-2.5 px-3 text-slate-600">{u.halaqah}</td>
-                            <td className="py-2.5 px-3 text-center font-bold text-emerald-700">{u.hadir}</td>
-                            <td className="py-2.5 px-3 text-center font-semibold text-sky-700">{u.badal}</td>
-                            <td className="py-2.5 px-3 text-center font-semibold text-amber-700">{u.izin}</td>
-                            <td className="py-2.5 px-3 text-center font-semibold text-rose-700">{u.sakit}</td>
-                            <td className="py-2.5 px-3 text-center font-bold text-slate-900">{rate}%</td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                    ))
+                  )}
+                </tbody>
+              </table>
 
-              <div className="pt-8 flex justify-end text-xs text-slate-700">
-                <div className="text-center w-64">
+              <div className="mt-10 flex justify-end">
+                <div className="text-center text-xs">
                   <p>Mengetahui,</p>
-                  <p className="font-bold">Kepala Sekolah {PESANTREN_NAME}</p>
+                  <p className="font-semibold">Kepala Sekolah Pesantren Bina Salam Hidayatullah</p>
                   <div className="h-16" />
-                  <p className="font-bold underline">{principalUser.name}</p>
+                  <p className="font-bold underline">{currentUser.name}</p>
                 </div>
               </div>
             </div>
