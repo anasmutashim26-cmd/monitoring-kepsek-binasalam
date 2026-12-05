@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import {
   Users, BookOpen, ShieldCheck, RefreshCw, LogOut, FileSpreadsheet,
   Printer, Search, Calendar, Award, AlertTriangle, TrendingUp,
-  UserCheck, Building2, ChevronRight
+  UserCheck, Building2, ChevronRight, Cloud, Eye, EyeOff
 } from 'lucide-react';
 import {
   initGoogleAuth,
@@ -20,8 +20,24 @@ const DEFAULT_DB = {
   musyrif: '',
   students: [],
   records: [],
-  pengawasanPengampu: []
+  pengawasanPengampu: [],
+  kepsekUsers: []
 };
+
+function mergeKepsekUsers(localUsers = [], cloudUsers = []) {
+  const map = new Map();
+  [...cloudUsers, ...localUsers].forEach((u) => {
+    if (u && u.email) {
+      const cleanEmail = u.email.toLowerCase().trim();
+      map.set(cleanEmail, {
+        ...u,
+        email: cleanEmail,
+        jabatan: u.jabatan || 'Kepala Sekolah'
+      });
+    }
+  });
+  return Array.from(map.values());
+}
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState(() => {
@@ -34,8 +50,11 @@ export default function App() {
   });
 
   const [authMode, setAuthMode] = useState('login');
+  const [showPassword, setShowPassword] = useState(false);
   const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', jabatan: 'Kepala Sekolah' });
   const [authError, setAuthError] = useState('');
+  const [authSuccess, setAuthSuccess] = useState('');
+  const [isRecoveringAuth, setIsRecoveringAuth] = useState(false);
 
   const [db, setDb] = useState(() => {
     try {
@@ -66,6 +85,18 @@ export default function App() {
   useEffect(() => {
     initGoogleAuth(() => {});
   }, []);
+
+  const getLocalKepsekUsers = () => {
+    try {
+      return JSON.parse(localStorage.getItem(STORAGE_KEY_USERS_LIST) || '[]');
+    } catch {
+      return [];
+    }
+  };
+
+  const saveLocalKepsekUsers = (users) => {
+    localStorage.setItem(STORAGE_KEY_USERS_LIST, JSON.stringify(users));
+  };
 
   // Normalisasi data dari format mutabaah_pro_database.json (students & records) maupun format lama (santri & setoran)
   const normalizedStudents = useMemo(() => {
@@ -157,42 +188,111 @@ export default function App() {
     };
   }, [normalizedStudents, db.records, db.setoran]);
 
+  // Pulihkan akun Kepala Sekolah dari Google Drive saat dibuka di HP/laptop/profil baru
+  const handleRecoverKepsekFromDrive = () => {
+    setAuthError('');
+    setAuthSuccess('');
+    setIsRecoveringAuth(true);
+
+    requestDriveAccess(async (tokenResponse) => {
+      if (!tokenResponse || !tokenResponse.access_token) {
+        setIsRecoveringAuth(false);
+        return;
+      }
+
+      try {
+        const remoteData = await loadDatabaseFromDrive(tokenResponse.access_token);
+        if (!remoteData) {
+          setAuthError('Database mutabaah belum ditemukan di Google Drive akun ini. Silakan daftar akun baru di tab "Daftar Akun Kepsek".');
+          setIsRecoveringAuth(false);
+          return;
+        }
+
+        const cloudKepsekUsers = remoteData.kepsekUsers || [];
+        if (cloudKepsekUsers.length === 0) {
+          setAuthError('Belum ada akun Kepala Sekolah yang dicadangkan di Google Drive ini. Silakan klik "Daftar Akun Kepsek" untuk membuat akun baru.');
+          setIsRecoveringAuth(false);
+          return;
+        }
+
+        const merged = mergeKepsekUsers(getLocalKepsekUsers(), cloudKepsekUsers);
+        saveLocalKepsekUsers(merged);
+
+        const mergedDb = {
+          ...DEFAULT_DB,
+          ...remoteData,
+          kepsekUsers: merged,
+          pengawasanPengampu: remoteData.pengawasanPengampu || db.pengawasanPengampu || []
+        };
+        setDb(mergedDb);
+        localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
+
+        setAuthSuccess(`Berhasil memulihkan ${merged.length} akun Kepala Sekolah dari Drive! Silakan masukkan email & kata sandi untuk masuk.`);
+        if (merged.length === 1) {
+          setAuthForm((prev) => ({ ...prev, email: merged[0].email }));
+        }
+      } catch (err) {
+        console.error(err);
+        setAuthError('Gagal membaca akun dari Google Drive. Pastikan seluruh izin akses dicentang.');
+      } finally {
+        setIsRecoveringAuth(false);
+      }
+    });
+  };
+
   const handleAuthSubmit = (e) => {
     e.preventDefault();
     setAuthError('');
-    const usersList = JSON.parse(localStorage.getItem(STORAGE_KEY_USERS_LIST) || '[]');
+    setAuthSuccess('');
+
+    const usersList = getLocalKepsekUsers();
+    const cleanEmail = authForm.email.toLowerCase().trim();
+    const cleanPassword = authForm.password.trim();
 
     if (authMode === 'register') {
-      if (!authForm.name.trim() || !authForm.email.trim() || !authForm.password.trim()) {
+      if (!authForm.name.trim() || !cleanEmail || !cleanPassword) {
         setAuthError('Lengkapi seluruh kolom pendaftaran terlebih dahulu.');
         return;
       }
-      const exists = usersList.find((u) => u.email.toLowerCase() === authForm.email.toLowerCase());
+      if (cleanPassword.length < 6) {
+        setAuthError('Kata sandi minimal 6 karakter.');
+        return;
+      }
+      const exists = usersList.find((u) => u.email.toLowerCase().trim() === cleanEmail);
       if (exists) {
-        setAuthError('Email ini sudah terdaftar. Silakan langsung masuk.');
+        setAuthError('Email ini sudah terdaftar di perangkat ini. Silakan klik tab "Masuk Pimpinan".');
         return;
       }
       const newUser = {
         id: Date.now().toString(),
         name: authForm.name.trim(),
-        email: authForm.email.trim(),
-        password: authForm.password,
+        email: cleanEmail,
+        password: cleanPassword,
         jabatan: authForm.jabatan || 'Kepala Sekolah'
       };
-      usersList.push(newUser);
-      localStorage.setItem(STORAGE_KEY_USERS_LIST, JSON.stringify(usersList));
+      const updatedUsers = [...usersList, newUser];
+      saveLocalKepsekUsers(updatedUsers);
       localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(newUser));
       setCurrentUser(newUser);
     } else {
-      const found = usersList.find(
-        (u) => u.email.toLowerCase() === authForm.email.toLowerCase() && u.password === authForm.password
-      );
-      if (!found) {
-        setAuthError('Email atau kata sandi salah, atau akun belum didaftarkan di perangkat ini.');
+      if (!cleanEmail || !cleanPassword) {
+        setAuthError('Masukkan email pimpinan dan kata sandi.');
         return;
       }
-      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(found));
-      setCurrentUser(found);
+      const foundByEmail = usersList.find((u) => u.email.toLowerCase().trim() === cleanEmail);
+      if (!foundByEmail) {
+        setAuthError(
+          'Email belum terdaftar di browser/perangkat ini. Klik "Pulihkan Akun Kepsek dari Google Drive" di bawah jika sudah pernah daftar di perangkat lain, atau klik "Daftar Akun Kepsek".'
+        );
+        return;
+      }
+      if ((foundByEmail.password || '').trim() !== cleanPassword) {
+        setAuthError('Kata sandi salah. Periksa kembali huruf besar/kecil kata sandi Anda.');
+        return;
+      }
+      const cleanUser = { ...foundByEmail, email: cleanEmail };
+      localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(cleanUser));
+      setCurrentUser(cleanUser);
     }
   };
 
@@ -200,6 +300,8 @@ export default function App() {
     localStorage.removeItem(STORAGE_KEY_USER);
     setCurrentUser(null);
     setDriveConnected(false);
+    setAuthError('');
+    setAuthSuccess('');
   };
 
   const handleConnectDrive = () => {
@@ -212,11 +314,25 @@ export default function App() {
           if (!remoteData) {
             setDriveStatus('File mutabaah_pro_database.json belum ditemukan di Drive akun ini');
           } else {
+            const mergedKepsek = mergeKepsekUsers(getLocalKepsekUsers(), remoteData.kepsekUsers || []);
+            saveLocalKepsekUsers(mergedKepsek);
+
             const mergedDb = {
               ...DEFAULT_DB,
               ...remoteData,
+              kepsekUsers: mergedKepsek,
               pengawasanPengampu: remoteData.pengawasanPengampu || db.pengawasanPengampu || []
             };
+
+            // Cadangkan daftar kepsekUsers ke Drive jika ada penambahan baru
+            if (mergedKepsek.length > (remoteData.kepsekUsers || []).length) {
+              try {
+                await saveDatabaseToDrive(tokenResponse.access_token, mergedDb);
+              } catch (saveErr) {
+                console.warn('Cadangan akun kepsek tertunda:', saveErr);
+              }
+            }
+
             setDb(mergedDb);
             localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
             setDriveConnected(true);
@@ -269,8 +385,10 @@ export default function App() {
         if (tokenRes?.access_token) {
           try {
             const latestRemote = await loadDatabaseFromDrive(tokenRes.access_token);
+            const mergedKepsek = mergeKepsekUsers(getLocalKepsekUsers(), latestRemote?.kepsekUsers || []);
             const safeMerged = {
               ...(latestRemote || db),
+              kepsekUsers: mergedKepsek,
               pengawasanPengampu: updatedPengawasan
             };
             await saveDatabaseToDrive(tokenRes.access_token, safeMerged);
@@ -367,7 +485,7 @@ export default function App() {
             <div className="flex gap-2 bg-slate-100 p-1 rounded-xl mb-6">
               <button
                 type="button"
-                onClick={() => { setAuthMode('login'); setAuthError(''); }}
+                onClick={() => { setAuthMode('login'); setAuthError(''); setAuthSuccess(''); }}
                 className={`flex-1 py-2 text-sm font-semibold rounded-lg transition ${
                   authMode === 'login' ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-600'
                 }`}
@@ -376,7 +494,7 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => { setAuthMode('register'); setAuthError(''); }}
+                onClick={() => { setAuthMode('register'); setAuthError(''); setAuthSuccess(''); }}
                 className={`flex-1 py-2 text-sm font-semibold rounded-lg transition ${
                   authMode === 'register' ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-600'
                 }`}
@@ -391,12 +509,18 @@ export default function App() {
             <p className="text-xs text-slate-500 mb-5">
               {authMode === 'login'
                 ? 'Masukkan kredensial akun Kepala Sekolah Anda.'
-                : 'Buat akun lokal untuk mengakses panel pengawasan.'}
+                : 'Buat akun pimpinan untuk mengakses panel pengawasan.'}
             </p>
 
             {authError && (
-              <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs">
+              <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs leading-relaxed">
                 {authError}
+              </div>
+            )}
+
+            {authSuccess && (
+              <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs leading-relaxed">
+                {authSuccess}
               </div>
             )}
 
@@ -429,14 +553,23 @@ export default function App() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi</label>
-                <input
-                  type="password"
-                  required
-                  placeholder="••••••••"
-                  value={authForm.password}
-                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
-                />
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    placeholder="Minimal 6 karakter"
+                    value={authForm.password}
+                    onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
               </div>
 
               <button
@@ -447,6 +580,25 @@ export default function App() {
                 <ChevronRight className="w-4 h-4" />
               </button>
             </form>
+
+            {authMode === 'login' && (
+              <div className="mt-5 pt-4 border-t border-slate-100 text-center">
+                <p className="text-[11px] text-slate-400 mb-2">
+                  Membuka dari HP, laptop lain, atau browser baru?
+                </p>
+                <button
+                  type="button"
+                  onClick={handleRecoverKepsekFromDrive}
+                  disabled={isRecoveringAuth}
+                  className="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold flex items-center justify-center gap-2 transition"
+                >
+                  <Cloud className="w-4 h-4 text-amber-600" />
+                  <span>
+                    {isRecoveringAuth ? 'Memulihkan Akun...' : 'Pulihkan Akun Kepsek dari Google Drive'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
