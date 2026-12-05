@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import {
   Users, BookOpen, ShieldCheck, RefreshCw, LogOut, FileSpreadsheet,
   Printer, Search, Calendar, Award, AlertTriangle, TrendingUp,
-  UserCheck, Building2, ChevronRight, Cloud, Eye, EyeOff
+  UserCheck, Building2, ChevronRight, Cloud, Eye, EyeOff,
+  Pencil, Trash2, X, Check
 } from 'lucide-react';
 import {
   initGoogleAuth,
@@ -25,7 +26,8 @@ const DEFAULT_DB = {
   kepsekUsers: []
 };
 
-// Format nama pengampu agar selalu diawali gelar sopan "Ustadz" (tanpa menggandakan jika sudah ada gelar)
+const PREDIKAT_LIST = ['Mumtaz', 'Jayyid Jiddan', 'Jayyid', 'Maqbul'];
+
 function formatGelarUstadz(rawName) {
   if (!rawName || rawName === '-') return '-';
   const trimmed = String(rawName).trim();
@@ -118,6 +120,27 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterHalaqah, setFilterHalaqah] = useState('SEMUA');
 
+  // State Modal Edit Data Santri & Riwayat Setoran oleh Kepala Sekolah
+  const [editingStudent, setEditingStudent] = useState(null);
+  const [editStudentForm, setEditStudentForm] = useState({
+    id: '',
+    name: '',
+    halaqah: '',
+    musyrif: '',
+    completedJuz: 0,
+    targetJuz: 30
+  });
+  const [editingRecordId, setEditingRecordId] = useState(null);
+  const [editRecordForm, setEditRecordForm] = useState({
+    date: '',
+    type: 'Ziyadah',
+    juz: 30,
+    pageFrom: 1,
+    pageTo: 1,
+    predikat: 'Mumtaz',
+    notes: ''
+  });
+
   const [pengampuForm, setPengampuForm] = useState({
     tanggal: new Date().toISOString().split('T')[0],
     namaPengampu: '',
@@ -153,6 +176,47 @@ export default function App() {
     localStorage.setItem(STORAGE_KEY_DRIVE_SESSION, JSON.stringify(sessionObj));
     setDriveSession(sessionObj);
     return sessionObj.accessToken;
+  };
+
+  // Simpan perubahan database (hasil edit/hapus dari Kepala Sekolah) ke lokal & Google Drive
+  const persistDatabaseChanges = async (nextStudents, nextRecords, nextPengawasan = null) => {
+    const updatedDb = {
+      ...db,
+      students: nextStudents,
+      records: nextRecords,
+      pengawasanPengampu: nextPengawasan !== null ? nextPengawasan : (db.pengawasanPengampu || []),
+      updatedAt: new Date().toISOString()
+    };
+    // Hapus key lama jika pernah ada agar konsisten
+    if (updatedDb.santri) delete updatedDb.santri;
+    if (updatedDb.setoran) delete updatedDb.setoran;
+
+    setDb(updatedDb);
+    localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(updatedDb));
+
+    const activeToken = driveSession?.accessToken;
+    if (activeToken) {
+      setIsSyncing(true);
+      try {
+        const latestRemote = await loadDatabaseFromDrive(activeToken);
+        const mergedKepsek = mergeKepsekUsers(getLocalKepsekUsers(), latestRemote?.kepsekUsers || []);
+        const safeMerged = {
+          ...(latestRemote || {}),
+          ...updatedDb,
+          kepsekUsers: mergedKepsek,
+          users: latestRemote?.users || updatedDb.users || []
+        };
+        await saveDatabaseToDrive(activeToken, safeMerged);
+        setDb(safeMerged);
+        localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(safeMerged));
+        setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      } catch (err) {
+        console.error('Gagal menyimpan perubahan ke Google Drive:', err);
+        alert('Perubahan tersimpan di layar, namun gagal mengirim ke Drive. Pastikan koneksi Drive aktif.');
+      } finally {
+        setIsSyncing(false);
+      }
+    }
   };
 
   const syncWithStoredToken = useCallback(
@@ -234,7 +298,6 @@ export default function App() {
     };
   }, [currentUser, driveSession, syncWithStoredToken]);
 
-  // Normalisasi data dari mutabaah_pro_database.json (termasuk gelar Ustadz, jumlah setor, & predikat)
   const normalizedStudents = useMemo(() => {
     const rawStudents = db.students || db.santri || [];
     const rawRecords = db.records || db.setoran || [];
@@ -270,16 +333,153 @@ export default function App() {
         nama: s.name || s.nama || '-',
         nis: s.nis || '-',
         halaqah: s.halaqah || 'Umum',
+        rawPengampu,
         pengampu: formatGelarUstadz(rawPengampu),
         completedJuz: Number(s.completedJuz ?? s.totalJuz ?? s.juz ?? 0),
         targetJuz: Number(s.targetJuz ?? 30),
         completedPages: Number(s.completedPages ?? 0),
         riwayatTerakhir: riwayatTerakhirText,
         totalSetoranSantri: studentRecords.length,
-        predikatTerakhir
+        predikatTerakhir,
+        records: studentRecords
       };
     });
   }, [db]);
+
+  // --- HANDLER EDIT & HAPUS DATA DARI APLIKASI PENGAMPU OLEH KEPALA SEKOLAH ---
+  const openEditModal = (studentItem) => {
+    setEditingStudent(studentItem);
+    setEditStudentForm({
+      id: studentItem.id,
+      name: studentItem.nama === '-' ? '' : studentItem.nama,
+      halaqah: studentItem.halaqah,
+      musyrif: studentItem.rawPengampu === '-' ? '' : studentItem.rawPengampu,
+      completedJuz: studentItem.completedJuz,
+      targetJuz: studentItem.targetJuz
+    });
+    setEditingRecordId(null);
+  };
+
+  const handleSaveEditedStudent = async (e) => {
+    e.preventDefault();
+    if (!editStudentForm.name.trim()) return;
+
+    const rawStudents = db.students || db.santri || [];
+    const rawRecords = db.records || db.setoran || [];
+
+    const newJuz = Number(editStudentForm.completedJuz) || 0;
+    const updatedStudents = rawStudents.map((s) => {
+      if (s.id !== editStudentForm.id) return s;
+      return {
+        ...s,
+        name: editStudentForm.name.trim(),
+        halaqah: editStudentForm.halaqah.trim() || 'Umum',
+        musyrif: editStudentForm.musyrif.trim() || s.musyrif || db.musyrif || '',
+        completedJuz: newJuz,
+        completedPages: Math.round(newJuz * 20),
+        targetJuz: Number(editStudentForm.targetJuz) || 30
+      };
+    });
+
+    await persistDatabaseChanges(updatedStudents, rawRecords);
+    setEditingStudent(null);
+  };
+
+  const handleDeleteStudentByKepsek = async (studentItem) => {
+    if (
+      !window.confirm(
+        `Hapus data santri "${studentItem.nama}" beserta ${studentItem.totalSetoranSantri} riwayat setorannya dari database pesantren?`
+      )
+    ) {
+      return;
+    }
+    const rawStudents = db.students || db.santri || [];
+    const rawRecords = db.records || db.setoran || [];
+
+    const nextStudents = rawStudents.filter((s) => s.id !== studentItem.id);
+    const nextRecords = rawRecords.filter((r) => r.studentId !== studentItem.id && r.santriId !== studentItem.id);
+
+    await persistDatabaseChanges(nextStudents, nextRecords);
+    if (editingStudent?.id === studentItem.id) {
+      setEditingStudent(null);
+    }
+  };
+
+  const startEditRecord = (rec) => {
+    setEditingRecordId(rec.id);
+    setEditRecordForm({
+      date: rec.date || rec.tanggal || new Date().toISOString().split('T')[0],
+      type: rec.type || 'Ziyadah',
+      juz: Number(rec.juz || 30),
+      pageFrom: Number(rec.pageFrom || 1),
+      pageTo: Number(rec.pageTo || rec.pageFrom || 1),
+      predikat: rec.predikat || 'Mumtaz',
+      notes: rec.notes || ''
+    });
+  };
+
+  const handleSaveEditedRecord = async (recId) => {
+    const rawStudents = db.students || db.santri || [];
+    const rawRecords = db.records || db.setoran || [];
+
+    const nextRecords = rawRecords.map((r) => {
+      if (r.id !== recId) return r;
+      const pFrom = Number(editRecordForm.pageFrom) || 1;
+      const pTo = Math.max(pFrom, Number(editRecordForm.pageTo) || pFrom);
+      return {
+        ...r,
+        date: editRecordForm.date,
+        type: editRecordForm.type,
+        juz: Number(editRecordForm.juz) || r.juz,
+        pageFrom: pFrom,
+        pageTo: pTo,
+        totalPagesSubmitted: r.inputMode === 'page' ? pTo - pFrom + 1 : r.totalPagesSubmitted,
+        predikat: editRecordForm.predikat,
+        notes: editRecordForm.notes
+      };
+    });
+
+    await persistDatabaseChanges(rawStudents, nextRecords);
+    setEditingRecordId(null);
+  };
+
+  const handleDeleteRecordByKepsek = async (rec) => {
+    if (!window.confirm(`Hapus catatan setoran ${rec.type} tanggal ${rec.date || rec.tanggal} ini?`)) {
+      return;
+    }
+    const rawStudents = db.students || db.santri || [];
+    const rawRecords = db.records || db.setoran || [];
+
+    const nextRecords = rawRecords.filter((r) => r.id !== rec.id);
+
+    // Jika yang dihapus adalah Ziyadah per halaman, kurangi kembali akumulasi juz santri
+    let nextStudents = rawStudents;
+    if (rec.type === 'Ziyadah' && rec.inputMode === 'page') {
+      const removedPages =
+        rec.totalPagesSubmitted ||
+        Math.max(0, (Number(rec.pageTo) || 0) - (Number(rec.pageFrom) || 0) + 1);
+      if (removedPages > 0) {
+        nextStudents = rawStudents.map((s) => {
+          if (s.id !== rec.studentId && s.id !== rec.santriId) return s;
+          const curPages = s.completedPages ?? (Number(s.completedJuz) || 0) * 20;
+          const updatedPages = Math.max(0, curPages - removedPages);
+          return {
+            ...s,
+            completedPages: updatedPages,
+            completedJuz: Number((updatedPages / 20).toFixed(1))
+          };
+        });
+      }
+    }
+
+    await persistDatabaseChanges(nextStudents, nextRecords);
+  };
+
+  const handleDeletePengawasan = async (id) => {
+    if (!window.confirm('Hapus catatan supervisi pengampu ini?')) return;
+    const nextPengawasan = (db.pengawasanPengampu || []).filter((item) => item.id !== id);
+    await persistDatabaseChanges(db.students || [], db.records || [], nextPengawasan);
+  };
 
   const daftarHalaqah = useMemo(() => {
     const setHalaqah = new Set();
@@ -510,13 +710,6 @@ export default function App() {
     };
 
     const updatedPengawasan = [recordBaru, ...(db.pengawasanPengampu || [])];
-    const updatedDb = {
-      ...db,
-      pengawasanPengampu: updatedPengawasan
-    };
-
-    setDb(updatedDb);
-    localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(updatedDb));
     setPengampuForm({
       tanggal: new Date().toISOString().split('T')[0],
       namaPengampu: '',
@@ -525,27 +718,7 @@ export default function App() {
       catatan: ''
     });
 
-    const activeToken = driveSession?.accessToken;
-    if (activeToken) {
-      setIsSyncing(true);
-      try {
-        const latestRemote = await loadDatabaseFromDrive(activeToken);
-        const mergedKepsek = mergeKepsekUsers(getLocalKepsekUsers(), latestRemote?.kepsekUsers || []);
-        const safeMerged = {
-          ...(latestRemote || db),
-          kepsekUsers: mergedKepsek,
-          pengawasanPengampu: updatedPengawasan
-        };
-        await saveDatabaseToDrive(activeToken, safeMerged);
-        setDb(safeMerged);
-        localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(safeMerged));
-        setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      } catch (err) {
-        console.error('Gagal menyimpan supervisi ke Drive:', err);
-      } finally {
-        setIsSyncing(false);
-      }
-    }
+    await persistDatabaseChanges(db.students || [], db.records || [], updatedPengawasan);
   };
 
   const handleExportCSV = () => {
@@ -592,7 +765,7 @@ export default function App() {
                 Panel Pengawasan Kepala Sekolah
               </h1>
               <p className="text-emerald-100/90 text-sm mt-3 leading-relaxed">
-                Aplikasi khusus pimpinan untuk memantau perkembangan hafalan seluruh santri lintas halaqah dan kedisiplinan pengampu.
+                Aplikasi khusus pimpinan untuk memantau, menyunting, dan mengevaluasi perkembangan hafalan santri lintas halaqah.
               </p>
 
               <div className="mt-8 space-y-4">
@@ -601,9 +774,9 @@ export default function App() {
                     <BookOpen className="w-5 h-5 text-amber-300" />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-sm">Pantau Seluruh Halaqah Otomatis</h3>
+                    <h3 className="font-semibold text-sm">Kendali Penuh Data Halaqah</h3>
                     <p className="text-xs text-emerald-200/80">
-                      Terhubung langsung ke Google Drive database mutabaah tanpa mengganggu input musyrif.
+                      Kepala Sekolah dapat memantau, mengoreksi, dan menghapus data santri maupun setoran secara langsung.
                     </p>
                   </div>
                 </div>
@@ -751,6 +924,11 @@ export default function App() {
     );
   }
 
+  // Ambil riwayat terbaru untuk santri yang sedang diedit di modal
+  const currentEditingStudentObj = editingStudent
+    ? normalizedStudents.find((s) => s.id === editingStudent.id) || editingStudent
+    : null;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
       <header className="bg-emerald-950 text-white shadow-md sticky top-0 z-30 print:hidden">
@@ -884,7 +1062,9 @@ export default function App() {
             <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="font-bold text-base text-slate-800">Pemantauan Hafalan Santri Lintas Halaqah</h2>
-                <p className="text-xs text-slate-500">Data otomatis disinkronkan dari input harian para ustadz/musyrif.</p>
+                <p className="text-xs text-slate-500">
+                  Klik tombol <strong>Edit</strong> untuk mengoreksi data santri/setoran, atau <strong>Hapus</strong> untuk menghapus data yang keliru.
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -923,7 +1103,7 @@ export default function App() {
               </div>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse min-w-[820px]">
+                <table className="w-full text-left border-collapse min-w-[920px]">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
                       <th className="py-3 px-4">No</th>
@@ -934,6 +1114,7 @@ export default function App() {
                       <th className="py-3 px-4">Predikat</th>
                       <th className="py-3 px-4">Riwayat Terakhir</th>
                       <th className="py-3 px-4">Capaian Juz</th>
+                      <th className="py-3 px-4 text-right">Aksi Kepsek</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
@@ -960,6 +1141,28 @@ export default function App() {
                         <td className="py-3 px-4 text-slate-700">{s.riwayatTerakhir}</td>
                         <td className="py-3 px-4 font-bold text-emerald-800 whitespace-nowrap">
                           {s.completedJuz} / {s.targetJuz} Juz
+                        </td>
+                        <td className="py-3 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(s)}
+                              title="Edit data santri & kelola riwayat setorannya"
+                              className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-[11px] inline-flex items-center gap-1 transition"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteStudentByKepsek(s)}
+                              title="Hapus santri dari database"
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-[11px] inline-flex items-center gap-1 transition"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -1092,17 +1295,27 @@ export default function App() {
                         )}
                       </div>
 
-                      <span
-                        className={`px-3 py-1 rounded-full text-xs font-semibold w-fit ${
-                          item.status === 'Hadir Tepat Waktu'
-                            ? 'bg-emerald-100 text-emerald-800'
-                            : item.status === 'Tidak Hadir Tanpa Keterangan'
-                            ? 'bg-rose-100 text-rose-800'
-                            : 'bg-amber-100 text-amber-800'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-3 py-1 rounded-full text-xs font-semibold w-fit ${
+                            item.status === 'Hadir Tepat Waktu'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : item.status === 'Tidak Hadir Tanpa Keterangan'
+                              ? 'bg-rose-100 text-rose-800'
+                              : 'bg-amber-100 text-amber-800'
+                          }`}
+                        >
+                          {item.status}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePengawasan(item.id)}
+                          title="Hapus catatan supervisi ini"
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1204,6 +1417,269 @@ export default function App() {
           </div>
         )}
       </main>
+
+      {/* MODAL EDIT DATA SANTRI & KELOLA RIWAYAT SETORAN OLEH KEPALA SEKOLAH */}
+      {currentEditingStudentObj && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-8">
+            <div className="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-base">Edit Data Santri & Riwayat Setoran</h3>
+                <p className="text-xs text-emerald-300">Kewenangan Kepala Sekolah • Langsung tersimpan ke Google Drive</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingStudent(null)}
+                className="p-1.5 rounded-lg bg-emerald-900 hover:bg-emerald-800 text-emerald-200"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
+              {/* Form Edit Profil Santri */}
+              <form onSubmit={handleSaveEditedStudent} className="space-y-3.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  1. Koreksi Profil & Capaian Santri
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Santri</label>
+                    <input
+                      type="text"
+                      required
+                      value={editStudentForm.name}
+                      onChange={(e) => setEditStudentForm({ ...editStudentForm, name: e.target.value })}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Kelompok Halaqah</label>
+                    <input
+                      type="text"
+                      required
+                      value={editStudentForm.halaqah}
+                      onChange={(e) => setEditStudentForm({ ...editStudentForm, halaqah: e.target.value })}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1">Pengampu / Musyrif</label>
+                    <input
+                      type="text"
+                      value={editStudentForm.musyrif}
+                      onChange={(e) => setEditStudentForm({ ...editStudentForm, musyrif: e.target.value })}
+                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Capaian Juz</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        max={30}
+                        value={editStudentForm.completedJuz}
+                        onChange={(e) => setEditStudentForm({ ...editStudentForm, completedJuz: e.target.value })}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">Target Juz</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={editStudentForm.targetJuz}
+                        onChange={(e) => setEditStudentForm({ ...editStudentForm, targetJuz: e.target.value })}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={isSyncing}
+                    className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Simpan Perubahan Santri</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Daftar Riwayat Setoran Santri (Bisa Edit / Hapus Per Baris) */}
+              <div className="pt-4 border-t border-slate-200 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    2. Kelola Riwayat Setoran ({currentEditingStudentObj.records.length} Catatan)
+                  </h4>
+                </div>
+
+                {currentEditingStudentObj.records.length === 0 ? (
+                  <p className="text-xs text-slate-400 italic py-3">Belum ada riwayat setoran untuk santri ini.</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {currentEditingStudentObj.records.map((rec) => {
+                      const isEditingThis = editingRecordId === rec.id;
+                      const detailLabel =
+                        rec.inputMode === 'surah' && rec.surahName
+                          ? `Juz ${rec.juz} • QS. ${rec.surahName} (${rec.ayahFrom}-${rec.ayahTo})`
+                          : `Juz ${rec.juz} • Hal. ${rec.pageFrom || 1}-${rec.pageTo || rec.pageFrom || 1}`;
+
+                      return (
+                        <div key={rec.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                          {isEditingThis ? (
+                            <div className="space-y-2.5">
+                              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Tanggal</label>
+                                  <input
+                                    type="date"
+                                    value={editRecordForm.date}
+                                    onChange={(e) => setEditRecordForm({ ...editRecordForm, date: e.target.value })}
+                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Jenis</label>
+                                  <select
+                                    value={editRecordForm.type}
+                                    onChange={(e) => setEditRecordForm({ ...editRecordForm, type: e.target.value })}
+                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  >
+                                    <option value="Ziyadah">Ziyadah</option>
+                                    <option value="Muraja'ah">Muraja'ah</option>
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Predikat</label>
+                                  <select
+                                    value={editRecordForm.predikat}
+                                    onChange={(e) => setEditRecordForm({ ...editRecordForm, predikat: e.target.value })}
+                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  >
+                                    {PREDIKAT_LIST.map((p) => (
+                                      <option key={p} value={p}>{p}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div>
+                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Juz</label>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={30}
+                                    value={editRecordForm.juz}
+                                    onChange={(e) => setEditRecordForm({ ...editRecordForm, juz: e.target.value })}
+                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  />
+                                </div>
+                              </div>
+
+                              {rec.inputMode !== 'surah' && (
+                                <div className="grid grid-cols-2 gap-2">
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Dari Halaman</label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={604}
+                                      value={editRecordForm.pageFrom}
+                                      onChange={(e) => setEditRecordForm({ ...editRecordForm, pageFrom: e.target.value })}
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Sampai Halaman</label>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={604}
+                                      value={editRecordForm.pageTo}
+                                      onChange={(e) => setEditRecordForm({ ...editRecordForm, pageTo: e.target.value })}
+                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              <div>
+                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Catatan</label>
+                                <input
+                                  type="text"
+                                  value={editRecordForm.notes}
+                                  onChange={(e) => setEditRecordForm({ ...editRecordForm, notes: e.target.value })}
+                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                />
+                              </div>
+
+                              <div className="flex justify-end gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingRecordId(null)}
+                                  className="px-3 py-1 rounded-lg border border-slate-300 text-slate-600 text-xs"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditedRecord(rec.id)}
+                                  className="px-3 py-1 rounded-lg bg-emerald-800 text-white text-xs font-semibold"
+                                >
+                                  Simpan Setoran
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-bold text-slate-800">{rec.date || rec.tanggal}</span>
+                                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold text-[10px]">
+                                    {rec.type}
+                                  </span>
+                                  <span className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${getPredikatBadgeClass(rec.predikat)}`}>
+                                    {rec.predikat || '-'}
+                                  </span>
+                                </div>
+                                <p className="text-slate-700 mt-1">{detailLabel}</p>
+                                {rec.notes && <p className="text-slate-500 italic mt-0.5">"{rec.notes}"</p>}
+                              </div>
+
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => startEditRecord(rec)}
+                                  title="Edit catatan setoran ini"
+                                  className="p-1.5 rounded-lg bg-white hover:bg-amber-50 text-amber-700 border border-slate-200"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteRecordByKepsek(rec)}
+                                  title="Hapus catatan setoran ini"
+                                  className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
