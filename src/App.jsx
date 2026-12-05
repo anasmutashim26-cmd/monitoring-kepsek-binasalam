@@ -47,15 +47,15 @@ function formatGelarUstadz(rawName) {
 function getPredikatBadgeClass(predikat) {
   switch (predikat) {
     case 'Mumtaz':
-      return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+      return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
     case 'Jayyid Jiddan':
-      return 'bg-sky-100 text-sky-800 border-sky-200';
+      return 'bg-sky-500/20 text-sky-300 border-sky-500/30';
     case 'Jayyid':
-      return 'bg-amber-100 text-amber-800 border-amber-200';
+      return 'bg-amber-500/20 text-amber-300 border-amber-500/30';
     case 'Maqbul':
-      return 'bg-rose-100 text-rose-800 border-rose-200';
+      return 'bg-rose-500/20 text-rose-300 border-rose-500/30';
     default:
-      return 'bg-slate-100 text-slate-600 border-slate-200';
+      return 'bg-slate-800 text-slate-300 border-slate-700';
   }
 }
 
@@ -542,14 +542,14 @@ export default function App() {
         const freshToken = persistDriveSession(tokenResponse);
         const remoteData = await loadDatabaseFromDrive(freshToken);
         if (!remoteData) {
-          setAuthError('Database mutabaah belum ditemukan di Google Drive akun ini. Silakan daftar akun baru di tab "Daftar Akun Kepsek".');
+          setAuthError('Database mutabaah belum ditemukan di Google Drive akun ini. Silakan daftar akun baru di tab "Daftar Baru".');
           setIsRecoveringAuth(false);
           return;
         }
 
         const cloudKepsekUsers = remoteData.kepsekUsers || [];
         if (cloudKepsekUsers.length === 0) {
-          setAuthError('Belum ada akun Kepala Sekolah yang dicadangkan di Google Drive ini. Silakan klik "Daftar Akun Kepsek" untuk membuat akun baru.');
+          setAuthError('Belum ada akun Kepala Sekolah yang dicadangkan di Google Drive ini. Silakan klik "Daftar Baru".');
           setIsRecoveringAuth(false);
           return;
         }
@@ -568,7 +568,7 @@ export default function App() {
         setDriveConnected(true);
         setDriveStatus('Auto-Sync Aktif • Terhubung ke Drive Pesantren');
 
-        setAuthSuccess(`Berhasil memulihkan ${merged.length} akun Kepala Sekolah dari Drive! Silakan masukkan email & kata sandi untuk masuk.`);
+        setAuthSuccess(`Berhasil memulihkan ${merged.length} akun Kepala Sekolah dari Drive! Silakan masuk.`);
         if (merged.length === 1) {
           setAuthForm((prev) => ({ ...prev, email: merged[0].email }));
         }
@@ -601,7 +601,7 @@ export default function App() {
       }
       const exists = usersList.find((u) => u.email.toLowerCase().trim() === cleanEmail);
       if (exists) {
-        setAuthError('Email ini sudah terdaftar di perangkat ini. Silakan klik tab "Masuk Pimpinan".');
+        setAuthError('Email ini sudah terdaftar di perangkat ini. Silakan klik tab "Masuk".');
         return;
       }
       const newUser = {
@@ -623,12 +623,12 @@ export default function App() {
       const foundByEmail = usersList.find((u) => u.email.toLowerCase().trim() === cleanEmail);
       if (!foundByEmail) {
         setAuthError(
-          'Email belum terdaftar di browser/perangkat ini. Klik "Pulihkan Akun Kepsek dari Google Drive" di bawah jika sudah pernah daftar di perangkat lain, atau klik "Daftar Akun Kepsek".'
+          'Email belum terdaftar di perangkat ini. Klik "Pulihkan Akun dari Google Drive" di bawah atau "Daftar Baru".'
         );
         return;
       }
       if ((foundByEmail.password || '').trim() !== cleanPassword) {
-        setAuthError('Kata sandi salah. Periksa kembali huruf besar/kecil kata sandi Anda.');
+        setAuthError('Kata sandi salah. Periksa kembali kata sandi Anda.');
         return;
       }
       const cleanUser = { ...foundByEmail, email: cleanEmail };
@@ -744,176 +744,128 @@ export default function App() {
     document.body.removeChild(link);
   };
 
+  // HALAMAN LOGIN / DAFTAR (TAMPILAN GELAP + AKSEN EMAS AMBER SEPERTI MUTABA'AH PRO)
   if (!currentUser) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-4xl w-full bg-white rounded-2xl shadow-xl overflow-hidden grid grid-cols-1 md:grid-cols-2 border border-slate-200">
-          <div className="bg-gradient-to-br from-emerald-900 via-emerald-800 to-teal-900 p-8 text-white flex flex-col justify-between">
-            <div>
-              <span className="inline-block px-3 py-1 bg-emerald-700/60 border border-emerald-500/40 rounded-full text-xs font-semibold tracking-wider uppercase mb-4">
-                Executive Monitoring Portal
-              </span>
-              <p className="text-emerald-200 text-xs font-semibold tracking-widest uppercase">
-                Pesantren Bina Salam Hidayatullah
-              </p>
-              <h1 className="text-3xl font-bold mt-1 leading-tight">
-                Panel Pengawasan Kepala Sekolah
-              </h1>
-              <p className="text-emerald-100/90 text-sm mt-3 leading-relaxed">
-                Aplikasi khusus pimpinan untuk memantau, menyunting, dan mengevaluasi perkembangan hafalan santri lintas halaqah.
-              </p>
-
-              <div className="mt-8 space-y-4">
-                <div className="flex items-start gap-3">
-                  <div className="p-2 bg-emerald-800/80 rounded-lg border border-emerald-600/40">
-                    <BookOpen className="w-5 h-5 text-amber-300" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-sm">Kendali Penuh Data Halaqah</h3>
-                    <p className="text-xs text-emerald-200/80">
-                      Kepala Sekolah dapat memantau, mengoreksi, dan menghapus data santri maupun setoran secara langsung.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3">
-                  <div className="p-2 bg-emerald-800/80 rounded-lg border border-emerald-600/40">
-                    <UserCheck className="w-5 h-5 text-amber-300" />
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-sm">Evaluasi Kehadiran Pengampu</h3>
-                    <p className="text-xs text-emerald-200/80">
-                      Catatan supervisi dan kehadiran musyrif dikelola eksklusif oleh Kepala Sekolah.
-                    </p>
-                  </div>
-                </div>
-              </div>
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4">
+        <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-7 shadow-2xl">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="w-11 h-11 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
+              <ShieldCheck className="w-6 h-6 text-amber-400" />
             </div>
-
-            <div className="pt-6 border-t border-emerald-700/50 text-xs text-emerald-300">
-              Sistem Informasi Tahfidz Terpadu • Bina Salam
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="font-bold text-lg text-white">Monitoring Kepala Sekolah</h1>
+              </div>
+              <p className="text-xs text-slate-400">Pesantren Bina Salam Hidayatullah</p>
             </div>
           </div>
 
-          <div className="p-8 flex flex-col justify-center">
-            <div className="flex gap-2 bg-slate-100 p-1 rounded-xl mb-6">
-              <button
-                type="button"
-                onClick={() => { setAuthMode('login'); setAuthError(''); setAuthSuccess(''); }}
-                className={`flex-1 py-2 text-sm font-semibold rounded-lg transition ${
-                  authMode === 'login' ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                Masuk Pimpinan
-              </button>
-              <button
-                type="button"
-                onClick={() => { setAuthMode('register'); setAuthError(''); setAuthSuccess(''); }}
-                className={`flex-1 py-2 text-sm font-semibold rounded-lg transition ${
-                  authMode === 'register' ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-600'
-                }`}
-              >
-                Daftar Akun Kepsek
-              </button>
+          <div className="flex gap-2 bg-slate-800 p-1 rounded-xl mb-5">
+            <button
+              type="button"
+              onClick={() => { setAuthMode('login'); setAuthError(''); setAuthSuccess(''); }}
+              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${
+                authMode === 'login' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'
+              }`}
+            >
+              Masuk
+            </button>
+            <button
+              type="button"
+              onClick={() => { setAuthMode('register'); setAuthError(''); setAuthSuccess(''); }}
+              className={`flex-1 py-2 text-xs font-bold rounded-lg transition ${
+                authMode === 'register' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'
+              }`}
+            >
+              Daftar Baru
+            </button>
+          </div>
+
+          {authError && (
+            <div className="mb-4 p-3 rounded-xl bg-rose-950/80 border border-rose-800 text-rose-200 text-xs leading-relaxed">
+              {authError}
             </div>
+          )}
 
-            <h2 className="text-xl font-bold text-slate-800 mb-1">
-              {authMode === 'login' ? 'Login Kepala Sekolah' : 'Registrasi Akun Pimpinan'}
-            </h2>
-            <p className="text-xs text-slate-500 mb-5">
-              {authMode === 'login'
-                ? 'Masukkan kredensial akun Kepala Sekolah Anda.'
-                : 'Buat akun pimpinan untuk mengakses panel pengawasan.'}
-            </p>
+          {authSuccess && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-950/80 border border-emerald-800 text-emerald-200 text-xs leading-relaxed">
+              {authSuccess}
+            </div>
+          )}
 
-            {authError && (
-              <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs leading-relaxed">
-                {authError}
-              </div>
-            )}
-
-            {authSuccess && (
-              <div className="mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs leading-relaxed">
-                {authSuccess}
-              </div>
-            )}
-
-            <form onSubmit={handleAuthSubmit} className="space-y-4">
-              {authMode === 'register' && (
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap & Gelar</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Contoh: Ustadz Ahmad Fauzi, S.Pd."
-                    value={authForm.name}
-                    onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
-                  />
-                </div>
-              )}
-
+          <form onSubmit={handleAuthSubmit} className="space-y-3.5">
+            {authMode === 'register' && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Email Pimpinan</label>
+                <label className="block text-xs text-slate-300 mb-1">Nama Kepala Sekolah & Gelar</label>
                 <input
-                  type="email"
+                  type="text"
                   required
-                  placeholder="kepsek@binasalam.sch.id"
-                  value={authForm.email}
-                  onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
+                  placeholder="Contoh: Ustadz Ahmad Fauzi, S.Pd."
+                  value={authForm.name}
+                  onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white outline-none focus:border-amber-400"
                 />
               </div>
+            )}
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Kata Sandi</label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    placeholder="Minimal 6 karakter"
-                    value={authForm.password}
-                    onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                    className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-emerald-600 outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600"
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Email</label>
+              <input
+                type="email"
+                required
+                placeholder="kepsek@binasalam.sch.id"
+                value={authForm.email}
+                onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white outline-none focus:border-amber-400"
+              />
+            </div>
 
-              <button
-                type="submit"
-                className="w-full py-3 bg-emerald-800 hover:bg-emerald-900 text-white font-semibold rounded-xl text-sm shadow-md transition flex items-center justify-center gap-2"
-              >
-                <span>{authMode === 'login' ? 'Buka Panel Pengawasan' : 'Simpan & Masuk Panel'}</span>
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </form>
-
-            {authMode === 'login' && (
-              <div className="mt-5 pt-4 border-t border-slate-100 text-center">
-                <p className="text-[11px] text-slate-400 mb-2">
-                  Membuka dari HP, laptop lain, atau browser baru?
-                </p>
+            <div>
+              <label className="block text-xs text-slate-300 mb-1">Kata Sandi</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  placeholder="Minimal 6 karakter"
+                  value={authForm.password}
+                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                  className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-slate-800 border border-slate-700 text-sm text-white outline-none focus:border-amber-400"
+                />
                 <button
                   type="button"
-                  onClick={handleRecoverKepsekFromDrive}
-                  disabled={isRecoveringAuth}
-                  className="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-semibold flex items-center justify-center gap-2 transition"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-200"
                 >
-                  <Cloud className="w-4 h-4 text-amber-600" />
-                  <span>
-                    {isRecoveringAuth ? 'Memulihkan Akun...' : 'Pulihkan Akun Kepsek dari Google Drive'}
-                  </span>
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm transition flex items-center justify-center gap-1.5"
+            >
+              <span>{authMode === 'login' ? 'Masuk ke Panel Kepsek' : 'Buat Akun & Masuk'}</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </form>
+
+          {authMode === 'login' && (
+            <div className="mt-5 pt-4 border-t border-slate-800">
+              <button
+                type="button"
+                onClick={handleRecoverKepsekFromDrive}
+                disabled={isRecoveringAuth}
+                className="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-xs font-semibold flex items-center justify-center gap-2 transition"
+              >
+                <Cloud className="w-4 h-4 text-amber-400" />
+                <span>
+                  {isRecoveringAuth ? 'Memulihkan...' : 'Pulihkan Akun dari Google Drive'}
+                </span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     );
@@ -924,21 +876,22 @@ export default function App() {
     : null;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-800">
-      <header className="bg-emerald-950 text-white shadow-md sticky top-0 z-30 print:hidden">
+    <div className="min-h-screen bg-slate-950 text-slate-100 print:bg-white print:text-slate-900">
+      {/* HEADER GELAP ELEGAN */}
+      <header className="bg-slate-900 border-b border-slate-800 sticky top-0 z-30 print:hidden">
         <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-500/20 border border-amber-400/40 flex items-center justify-center">
-              <ShieldCheck className="w-6 h-6 text-amber-400" />
+              <ShieldCheck className="w-5 h-5 text-amber-400" />
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="font-bold text-base sm:text-lg leading-tight">Monitoring Kepala Sekolah</h1>
-                <span className="hidden sm:inline-block px-2 py-0.5 text-[10px] font-bold bg-amber-500 text-emerald-950 rounded-full">
-                  EXECUTIVE
+                <h1 className="font-bold text-base text-white">Monitoring Kepala Sekolah</h1>
+                <span className="hidden sm:inline-block px-2 py-0.5 text-[10px] font-bold bg-amber-500 text-slate-950 rounded-full">
+                  KEPSEK
                 </span>
               </div>
-              <p className="text-xs text-emerald-300">Pesantren Bina Salam Hidayatullah • {currentUser.name}</p>
+              <p className="text-xs text-slate-400">Pesantren Bina Salam Hidayatullah • {currentUser.name}</p>
             </div>
           </div>
 
@@ -947,14 +900,14 @@ export default function App() {
               onClick={handleConnectDrive}
               disabled={isSyncing}
               title={driveConnected ? 'Klik hanya jika ingin mengganti akun Google Drive' : 'Hubungkan ke Drive Pesantren Hidayatullah'}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-sm ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition ${
                 driveConnected
-                  ? 'bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500'
-                  : 'bg-amber-500 hover:bg-amber-400 text-emerald-950'
+                  ? 'bg-emerald-600/20 text-emerald-300 border border-emerald-500/40'
+                  : 'bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold'
               }`}
             >
               <Cloud className="w-3.5 h-3.5" />
-              <span>{driveConnected ? 'Auto-Sync Drive Aktif' : 'Hubungkan Drive Pesantren'}</span>
+              <span>{driveConnected ? 'Auto-Sync Drive Aktif' : 'Hubungkan Google Drive'}</span>
             </button>
 
             {driveConnected && (
@@ -962,7 +915,7 @@ export default function App() {
                 onClick={() => syncWithStoredToken(null, false)}
                 disabled={isSyncing}
                 title="Sinkronkan sekarang tanpa pilih akun"
-                className="p-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-emerald-200 border border-emerald-700"
+                className="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700"
               >
                 <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
               </button>
@@ -970,7 +923,7 @@ export default function App() {
 
             <button
               onClick={handleLogout}
-              className="px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900 text-rose-200 text-xs font-medium flex items-center gap-1.5 border border-rose-800/50"
+              className="px-3 py-2 rounded-xl bg-rose-950/60 hover:bg-rose-900 text-rose-200 text-xs font-medium flex items-center gap-1.5 border border-rose-800/50"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Keluar</span>
@@ -978,19 +931,18 @@ export default function App() {
           </div>
         </div>
 
-        <div className="bg-emerald-900/70 border-t border-emerald-800/80 px-4 py-1.5 text-[11px] text-emerald-200">
-          <div className="max-w-7xl mx-auto flex items-center justify-between">
-            <span>Status Database: <strong>{driveStatus}</strong></span>
+        <div className="bg-slate-950/70 border-t border-slate-800/80 px-4 py-1.5 text-[11px] text-slate-400">
+          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+            <span>Status Database: <strong className="text-slate-200">{driveStatus}</strong></span>
             {lastSyncTime && <span>Pembaruan otomatis terakhir: {lastSyncTime}</span>}
           </div>
         </div>
-      </header>
 
-      <div className="max-w-7xl mx-auto px-4 pt-5 print:hidden">
-        <div className="flex gap-2 overflow-x-auto pb-2">
+        {/* TABS */}
+        <div className="max-w-7xl mx-auto px-4 pt-2.5 pb-2.5 flex gap-2 overflow-x-auto">
           {[
             { id: 'ringkasan', label: 'Ringkasan & Capaian Santri', icon: BookOpen },
-            { id: 'pengampu', label: 'Pengawasan & Kehadiran Pengampu', icon: UserCheck },
+            { id: 'pengampu', label: 'Pengawasan Pengampu', icon: UserCheck },
             { id: 'laporan', label: 'Cetak & Rekap Resmi', icon: Printer }
           ].map((tab) => {
             const Icon = tab.icon;
@@ -998,66 +950,68 @@ export default function App() {
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 whitespace-nowrap transition ${
+                className={`px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition ${
                   activeTab === tab.id
-                    ? 'bg-emerald-900 text-white shadow-sm'
-                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-slate-200'
+                    ? 'bg-amber-500 text-slate-950 font-bold'
+                    : 'bg-slate-800/80 text-slate-300 hover:bg-slate-800'
                 }`}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-3.5 h-3.5" />
                 <span>{tab.label}</span>
               </button>
             );
           })}
         </div>
-      </div>
+      </header>
 
       <main className="max-w-7xl mx-auto px-4 py-6">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6 print:hidden">
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+        {/* STAT CARDS */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 mb-6 print:hidden">
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800">
+            <div className="flex items-center justify-between text-slate-400 text-[11px] font-semibold uppercase">
               <span>Total Santri Aktif</span>
-              <Users className="w-4 h-4 text-emerald-700" />
+              <Users className="w-4 h-4 text-emerald-400" />
             </div>
-            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.totalSantri}</p>
-            <p className="text-[11px] text-slate-400 mt-1">Tersebar di {Math.max(0, daftarHalaqah.length - 1)} halaqah</p>
+            <p className="text-2xl font-bold text-white mt-1.5">{statistikUtama.totalSantri}</p>
+            <p className="text-[11px] text-slate-500 mt-1">Tersebar di {Math.max(0, daftarHalaqah.length - 1)} halaqah</p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800">
+            <div className="flex items-center justify-between text-slate-400 text-[11px] font-semibold uppercase">
               <span>Total Riwayat Setoran</span>
-              <TrendingUp className="w-4 h-4 text-blue-600" />
+              <TrendingUp className="w-4 h-4 text-sky-400" />
             </div>
-            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.totalSetoran}</p>
-            <p className="text-[11px] text-slate-400 mt-1">Seluruh catatan mutabaah</p>
+            <p className="text-2xl font-bold text-sky-400 mt-1.5">{statistikUtama.totalSetoran}</p>
+            <p className="text-[11px] text-slate-500 mt-1">Seluruh catatan mutabaah</p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800">
+            <div className="flex items-center justify-between text-slate-400 text-[11px] font-semibold uppercase">
               <span>Setoran Hari Ini</span>
-              <Calendar className="w-4 h-4 text-amber-600" />
+              <Calendar className="w-4 h-4 text-amber-400" />
             </div>
-            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.setoranHariIni}</p>
-            <p className="text-[11px] text-slate-400 mt-1">Aktivitas masuk hari ini</p>
+            <p className="text-2xl font-bold text-amber-400 mt-1.5">{statistikUtama.setoranHariIni}</p>
+            <p className="text-[11px] text-slate-500 mt-1">Aktivitas masuk hari ini</p>
           </div>
 
-          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
+          <div className="bg-slate-900 p-4 rounded-2xl border border-slate-800">
+            <div className="flex items-center justify-between text-slate-400 text-[11px] font-semibold uppercase">
               <span>Capaian &ge; 1 Juz</span>
-              <Award className="w-4 h-4 text-emerald-600" />
+              <Award className="w-4 h-4 text-emerald-400" />
             </div>
-            <p className="text-2xl font-bold text-slate-800 mt-2">{statistikUtama.santriTuntasTarget}</p>
-            <p className="text-[11px] text-slate-400 mt-1">Santri melampaui 1 juz</p>
+            <p className="text-2xl font-bold text-emerald-400 mt-1.5">{statistikUtama.santriTuntasTarget}</p>
+            <p className="text-[11px] text-slate-500 mt-1">Santri melampaui 1 juz</p>
           </div>
         </div>
 
+        {/* TAB 1: RINGKASAN & CAPAIAN SANTRI */}
         {activeTab === 'ringkasan' && (
-          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <h2 className="font-bold text-base text-slate-800">Pemantauan Hafalan Santri Lintas Halaqah</h2>
-                <p className="text-xs text-slate-500">
-                  Klik tombol <strong>Edit</strong> untuk mengoreksi data santri/setoran, atau <strong>Hapus</strong> untuk menghapus data yang keliru.
+                <h2 className="font-bold text-base text-white">Pemantauan Hafalan Santri Lintas Halaqah</h2>
+                <p className="text-xs text-slate-400">
+                  Klik <strong className="text-amber-400">Edit</strong> untuk mengoreksi data santri/setoran, atau <strong className="text-rose-400">Hapus</strong> untuk menghapus data yang keliru.
                 </p>
               </div>
 
@@ -1069,14 +1023,14 @@ export default function App() {
                     placeholder="Cari santri / ustadz / predikat..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    className="pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-emerald-600 outline-none"
+                    className="pl-9 pr-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white placeholder-slate-400 focus:border-amber-400 outline-none"
                   />
                 </div>
 
                 <select
                   value={filterHalaqah}
                   onChange={(e) => setFilterHalaqah(e.target.value)}
-                  className="px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white font-medium outline-none"
+                  className="px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white font-medium outline-none"
                 >
                   {daftarHalaqah.map((h) => (
                     <option key={h} value={h}>
@@ -1089,17 +1043,17 @@ export default function App() {
 
             {santriFiltered.length === 0 ? (
               <div className="p-10 text-center">
-                <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" />
-                <h3 className="font-semibold text-sm text-slate-700">Belum Ada Data Santri Ditampilkan</h3>
-                <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-                  Klik tombol <strong>Hubungkan Drive Pesantren</strong> di pojok kanan atas untuk menarik data santri terbaru dari Google Drive.
+                <AlertTriangle className="w-10 h-10 text-amber-400 mx-auto mb-3" />
+                <h3 className="font-semibold text-sm text-white">Belum Ada Data Santri Ditampilkan</h3>
+                <p className="text-xs text-slate-400 max-w-md mx-auto mt-1">
+                  Klik tombol <strong className="text-amber-400">Hubungkan Google Drive</strong> di pojok kanan atas untuk menarik data santri terbaru dari Google Drive.
                 </p>
               </div>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left border-collapse min-w-[920px]">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase">
+                    <tr className="bg-slate-950/60 border-b border-slate-800 text-[11px] font-bold text-slate-400 uppercase">
                       <th className="py-3 px-4">No</th>
                       <th className="py-3 px-4">Nama Santri</th>
                       <th className="py-3 px-4">Halaqah</th>
@@ -1111,19 +1065,19 @@ export default function App() {
                       <th className="py-3 px-4 text-right">Aksi Kepsek</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
+                  <tbody className="divide-y divide-slate-800 text-xs">
                     {santriFiltered.map((s, idx) => (
-                      <tr key={s.id || idx} className="hover:bg-slate-50/80">
-                        <td className="py-3 px-4 text-slate-500">{idx + 1}</td>
-                        <td className="py-3 px-4 font-semibold text-slate-800">{s.nama}</td>
+                      <tr key={s.id || idx} className="hover:bg-slate-800/50 transition">
+                        <td className="py-3 px-4 text-slate-400">{idx + 1}</td>
+                        <td className="py-3 px-4 font-bold text-white">{s.nama}</td>
                         <td className="py-3 px-4">
-                          <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 font-medium text-[11px]">
+                          <span className="px-2.5 py-1 rounded-full bg-slate-800 text-amber-300 border border-slate-700 font-medium text-[11px]">
                             {s.halaqah}
                           </span>
                         </td>
-                        <td className="py-3 px-4 font-medium text-slate-700">{s.pengampu}</td>
+                        <td className="py-3 px-4 font-medium text-slate-300">{s.pengampu}</td>
                         <td className="py-3 px-4 text-center">
-                          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 font-bold text-[11px]">
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-white font-bold text-[11px]">
                             {s.totalSetoranSantri}x
                           </span>
                         </td>
@@ -1132,8 +1086,8 @@ export default function App() {
                             {s.predikatTerakhir}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-slate-700">{s.riwayatTerakhir}</td>
-                        <td className="py-3 px-4 font-bold text-emerald-800 whitespace-nowrap">
+                        <td className="py-3 px-4 text-slate-300">{s.riwayatTerakhir}</td>
+                        <td className="py-3 px-4 font-bold text-emerald-400 whitespace-nowrap">
                           {s.completedJuz} / {s.targetJuz} Juz
                         </td>
                         <td className="py-3 px-4 text-right whitespace-nowrap">
@@ -1142,7 +1096,7 @@ export default function App() {
                               type="button"
                               onClick={() => openEditModal(s)}
                               title="Edit data santri & kelola riwayat setorannya"
-                              className="px-2.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 font-semibold text-[11px] inline-flex items-center gap-1 transition"
+                              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-amber-300 border border-slate-700 font-semibold text-[11px] inline-flex items-center gap-1 transition"
                             >
                               <Pencil className="w-3 h-3" />
                               <span>Edit</span>
@@ -1151,7 +1105,7 @@ export default function App() {
                               type="button"
                               onClick={() => handleDeleteStudentByKepsek(s)}
                               title="Hapus santri dari database"
-                              className="px-2.5 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 font-semibold text-[11px] inline-flex items-center gap-1 transition"
+                              className="px-2.5 py-1.5 rounded-lg bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-800/50 font-semibold text-[11px] inline-flex items-center gap-1 transition"
                             >
                               <Trash2 className="w-3 h-3" />
                               <span>Hapus</span>
@@ -1167,26 +1121,27 @@ export default function App() {
           </div>
         )}
 
+        {/* TAB 2: PENGAWASAN & KEHADIRAN PENGAMPU */}
         {activeTab === 'pengampu' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm h-fit">
-              <h3 className="font-bold text-base text-slate-800 mb-1">Catat Supervisi Pengampu</h3>
-              <p className="text-xs text-slate-500 mb-4">Evaluasi kehadiran & kedisiplinan ustadz pengampu halaqah.</p>
+            <div className="bg-slate-900 p-5 rounded-2xl border border-slate-800 h-fit">
+              <h3 className="font-bold text-base text-white mb-1">Catat Supervisi Pengampu</h3>
+              <p className="text-xs text-slate-400 mb-4">Evaluasi kehadiran & kedisiplinan ustadz pengampu halaqah.</p>
 
               <form onSubmit={handleSimpanPengawasan} className="space-y-3.5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Tanggal Pengamatan</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Tanggal Pengamatan</label>
                   <input
                     type="date"
                     required
                     value={pengampuForm.tanggal}
                     onChange={(e) => setPengampuForm({ ...pengampuForm, tanggal: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Ustadz / Pengampu</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Nama Ustadz / Pengampu</label>
                   <input
                     type="text"
                     required
@@ -1202,7 +1157,7 @@ export default function App() {
                         halaqah: match ? match.halaqah : pengampuForm.halaqah
                       });
                     }}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                   />
                   <datalist id="list-pengampu">
                     {daftarPengampuUnik.map((p, idx) => (
@@ -1212,22 +1167,22 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Halaqah Binaan</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Halaqah Binaan</label>
                   <input
                     type="text"
                     placeholder="Contoh: Halaqah Abu Bakar"
                     value={pengampuForm.halaqah}
                     onChange={(e) => setPengampuForm({ ...pengampuForm, halaqah: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Status Kehadiran</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Status Kehadiran</label>
                   <select
                     value={pengampuForm.status}
                     onChange={(e) => setPengampuForm({ ...pengampuForm, status: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 bg-white"
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                   >
                     <option value="Hadir Tepat Waktu">Hadir Tepat Waktu</option>
                     <option value="Hadir Terlambat">Hadir Terlambat</option>
@@ -1237,53 +1192,53 @@ export default function App() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Catatan Supervisi Kepsek</label>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">Catatan Supervisi Kepsek</label>
                   <textarea
                     rows="3"
                     placeholder="Catatan pembinaan, ketertiban halaqah, dll..."
                     value={pengampuForm.catatan}
                     onChange={(e) => setPengampuForm({ ...pengampuForm, catatan: e.target.value })}
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                    className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold rounded-xl transition"
+                  className="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl transition"
                 >
                   Simpan Catatan Pengawasan
                 </button>
               </form>
             </div>
 
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-5 border-b border-slate-200">
-                <h3 className="font-bold text-base text-slate-800">Riwayat Pengawasan & Kehadiran Pengampu</h3>
-                <p className="text-xs text-slate-500">Hanya dapat dilihat dan diisi oleh Kepala Sekolah.</p>
+            <div className="lg:col-span-2 bg-slate-900 rounded-2xl border border-slate-800 overflow-hidden">
+              <div className="p-5 border-b border-slate-800">
+                <h3 className="font-bold text-base text-white">Riwayat Pengawasan & Kehadiran Pengampu</h3>
+                <p className="text-xs text-slate-400">Hanya dapat dilihat dan diisi oleh Kepala Sekolah.</p>
               </div>
 
               {(db.pengawasanPengampu || []).length === 0 ? (
-                <div className="p-10 text-center text-xs text-slate-500">
+                <div className="p-10 text-center text-xs text-slate-400">
                   Belum ada catatan pengawasan pengampu yang tersimpan.
                 </div>
               ) : (
-                <div className="divide-y divide-slate-100">
+                <div className="divide-y divide-slate-800">
                   {(db.pengawasanPengampu || []).map((item) => (
                     <div key={item.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-slate-800">
+                          <span className="font-bold text-sm text-white">
                             {formatGelarUstadz(item.namaPengampu)}
                           </span>
                           {item.halaqah && (
-                            <span className="px-2 py-0.5 text-[11px] bg-slate-100 text-slate-600 rounded-md">
+                            <span className="px-2 py-0.5 text-[11px] bg-slate-800 text-amber-300 rounded-md">
                               {item.halaqah}
                             </span>
                           )}
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5">Tanggal: {item.tanggal}</p>
+                        <p className="text-xs text-slate-400 mt-0.5">Tanggal: {item.tanggal}</p>
                         {item.catatan && (
-                          <p className="text-xs text-slate-700 mt-1.5 bg-slate-50 p-2 rounded-lg border border-slate-100">
+                          <p className="text-xs text-slate-300 mt-1.5 bg-slate-950/70 p-2 rounded-lg border border-slate-800">
                             "{item.catatan}"
                           </p>
                         )}
@@ -1293,10 +1248,10 @@ export default function App() {
                         <span
                           className={`px-3 py-1 rounded-full text-xs font-semibold w-fit ${
                             item.status === 'Hadir Tepat Waktu'
-                              ? 'bg-emerald-100 text-emerald-800'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                               : item.status === 'Tidak Hadir Tanpa Keterangan'
-                              ? 'bg-rose-100 text-rose-800'
-                              : 'bg-amber-100 text-amber-800'
+                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                              : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
                           }`}
                         >
                           {item.status}
@@ -1305,7 +1260,7 @@ export default function App() {
                           type="button"
                           onClick={() => handleDeletePengawasan(item.id)}
                           title="Hapus catatan supervisi ini"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                          className="p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-rose-400 transition"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
@@ -1318,25 +1273,26 @@ export default function App() {
           </div>
         )}
 
+        {/* TAB 3: CETAK & REKAP RESMI */}
         {activeTab === 'laporan' && (
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-            <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200 print:hidden">
+          <div className="bg-slate-900 print:bg-white p-6 rounded-2xl border border-slate-800 print:border-none">
+            <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-800 print:hidden">
               <div>
-                <h2 className="font-bold text-base text-slate-800">Laporan Resmi Perkembangan Tahfidz</h2>
-                <p className="text-xs text-slate-500">Siap dicetak (PDF) atau diunduh ke format Excel (CSV) untuk arsip yayasan.</p>
+                <h2 className="font-bold text-base text-white">Laporan Resmi Perkembangan Tahfidz</h2>
+                <p className="text-xs text-slate-400">Siap dicetak (PDF) atau diunduh ke format Excel (CSV) untuk arsip yayasan.</p>
               </div>
 
               <div className="flex items-center gap-2">
                 <button
                   onClick={handleExportCSV}
-                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold rounded-xl flex items-center gap-2"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center gap-2"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                   <span>Unduh Excel (CSV)</span>
                 </button>
                 <button
                   onClick={() => window.print()}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold rounded-xl flex items-center gap-2"
+                  className="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold rounded-xl flex items-center gap-2"
                 >
                   <Printer className="w-4 h-4" />
                   <span>Cetak / Simpan PDF</span>
@@ -1344,9 +1300,9 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mt-6">
+            <div className="mt-6 bg-white text-slate-900 p-6 rounded-xl">
               <div className="text-center border-b-2 border-slate-800 pb-4 mb-6">
-                <div className="flex items-center justify-center gap-2 text-emerald-900 font-bold text-lg">
+                <div className="flex items-center justify-center gap-2 text-slate-900 font-bold text-lg">
                   <Building2 className="w-5 h-5" />
                   <span>PESANTREN BINA SALAM HIDAYATULLAH</span>
                 </div>
@@ -1412,18 +1368,19 @@ export default function App() {
         )}
       </main>
 
+      {/* MODAL EDIT DATA SANTRI & KELOLA RIWAYAT SETORAN */}
       {currentEditingStudentObj && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl border border-slate-200 overflow-hidden my-8">
-            <div className="bg-emerald-950 text-white px-6 py-4 flex items-center justify-between">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-slate-900 border border-slate-700 w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden my-8 text-slate-100">
+            <div className="bg-slate-950 border-b border-slate-800 px-6 py-4 flex items-center justify-between">
               <div>
-                <h3 className="font-bold text-base">Edit Data Santri & Riwayat Setoran</h3>
-                <p className="text-xs text-emerald-300">Kewenangan Kepala Sekolah • Langsung tersimpan ke Google Drive</p>
+                <h3 className="font-bold text-base text-white">Edit Data Santri & Riwayat Setoran</h3>
+                <p className="text-xs text-amber-400">Kewenangan Kepala Sekolah • Langsung tersimpan ke Google Drive</p>
               </div>
               <button
                 type="button"
                 onClick={() => setEditingStudent(null)}
-                className="p-1.5 rounded-lg bg-emerald-900 hover:bg-emerald-800 text-emerald-200"
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1431,42 +1388,42 @@ export default function App() {
 
             <div className="p-6 space-y-6 max-h-[80vh] overflow-y-auto">
               <form onSubmit={handleSaveEditedStudent} className="space-y-3.5">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                   1. Koreksi Profil & Capaian Santri
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Santri</label>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Nama Santri</label>
                     <input
                       type="text"
                       required
                       value={editStudentForm.name}
                       onChange={(e) => setEditStudentForm({ ...editStudentForm, name: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Kelompok Halaqah</label>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Kelompok Halaqah</label>
                     <input
                       type="text"
                       required
                       value={editStudentForm.halaqah}
                       onChange={(e) => setEditStudentForm({ ...editStudentForm, halaqah: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1">Pengampu / Musyrif</label>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Pengampu / Musyrif</label>
                     <input
                       type="text"
                       value={editStudentForm.musyrif}
                       onChange={(e) => setEditStudentForm({ ...editStudentForm, musyrif: e.target.value })}
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                      className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Capaian Juz</label>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Capaian Juz</label>
                       <input
                         type="number"
                         step="0.1"
@@ -1474,18 +1431,18 @@ export default function App() {
                         max={30}
                         value={editStudentForm.completedJuz}
                         onChange={(e) => setEditStudentForm({ ...editStudentForm, completedJuz: e.target.value })}
-                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300 font-semibold"
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-emerald-400 font-bold"
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-semibold text-slate-700 mb-1">Target Juz</label>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">Target Juz</label>
                       <input
                         type="number"
                         min={1}
                         max={30}
                         value={editStudentForm.targetJuz}
                         onChange={(e) => setEditStudentForm({ ...editStudentForm, targetJuz: e.target.value })}
-                        className="w-full px-3 py-2 text-xs rounded-xl border border-slate-300"
+                        className="w-full px-3 py-2 text-xs rounded-xl bg-slate-800 border border-slate-700 text-white"
                       />
                     </div>
                   </div>
@@ -1495,7 +1452,7 @@ export default function App() {
                   <button
                     type="submit"
                     disabled={isSyncing}
-                    className="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                    className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5"
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>Simpan Perubahan Santri</span>
@@ -1503,15 +1460,15 @@ export default function App() {
                 </div>
               </form>
 
-              <div className="pt-4 border-t border-slate-200 space-y-3">
+              <div className="pt-4 border-t border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                     2. Kelola Riwayat Setoran ({currentEditingStudentObj.records.length} Catatan)
                   </h4>
                 </div>
 
                 {currentEditingStudentObj.records.length === 0 ? (
-                  <p className="text-xs text-slate-400 italic py-3">Belum ada riwayat setoran untuk santri ini.</p>
+                  <p className="text-xs text-slate-500 italic py-3">Belum ada riwayat setoran untuk santri ini.</p>
                 ) : (
                   <div className="space-y-2.5">
                     {currentEditingStudentObj.records.map((rec) => {
@@ -1522,36 +1479,36 @@ export default function App() {
                           : `Juz ${rec.juz} • Hal. ${rec.pageFrom || 1}-${rec.pageTo || rec.pageFrom || 1}`;
 
                       return (
-                        <div key={rec.id} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                        <div key={rec.id} className="p-3 rounded-xl bg-slate-950/70 border border-slate-800 text-xs">
                           {isEditingThis ? (
                             <div className="space-y-2.5">
                               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Tanggal</label>
+                                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Tanggal</label>
                                   <input
                                     type="date"
                                     value={editRecordForm.date}
                                     onChange={(e) => setEditRecordForm({ ...editRecordForm, date: e.target.value })}
-                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    className="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs"
                                   />
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Jenis</label>
+                                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Jenis</label>
                                   <select
                                     value={editRecordForm.type}
                                     onChange={(e) => setEditRecordForm({ ...editRecordForm, type: e.target.value })}
-                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    className="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs"
                                   >
                                     <option value="Ziyadah">Ziyadah</option>
                                     <option value="Muraja'ah">Muraja'ah</option>
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Predikat</label>
+                                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Predikat</label>
                                   <select
                                     value={editRecordForm.predikat}
                                     onChange={(e) => setEditRecordForm({ ...editRecordForm, predikat: e.target.value })}
-                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    className="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs"
                                   >
                                     {PREDIKAT_LIST.map((p) => (
                                       <option key={p} value={p}>{p}</option>
@@ -1559,14 +1516,14 @@ export default function App() {
                                   </select>
                                 </div>
                                 <div>
-                                  <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Juz</label>
+                                  <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Juz</label>
                                   <input
                                     type="number"
                                     min={1}
                                     max={30}
                                     value={editRecordForm.juz}
                                     onChange={(e) => setEditRecordForm({ ...editRecordForm, juz: e.target.value })}
-                                    className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                    className="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs"
                                   />
                                 </div>
                               </div>
@@ -1574,37 +1531,37 @@ export default function App() {
                               {rec.inputMode !== 'surah' && (
                                 <div className="grid grid-cols-2 gap-2">
                                   <div>
-                                    <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Dari Halaman</label>
+                                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Dari Halaman</label>
                                     <input
                                       type="number"
                                       min={1}
                                       max={604}
                                       value={editRecordForm.pageFrom}
                                       onChange={(e) => setEditRecordForm({ ...editRecordForm, pageFrom: e.target.value })}
-                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                      className="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs"
                                     />
                                   </div>
                                   <div>
-                                    <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Sampai Halaman</label>
+                                    <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Sampai Halaman</label>
                                     <input
                                       type="number"
                                       min={1}
                                       max={604}
                                       value={editRecordForm.pageTo}
                                       onChange={(e) => setEditRecordForm({ ...editRecordForm, pageTo: e.target.value })}
-                                      className="w-full px-2 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                      className="w-full px-2 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs"
                                     />
                                   </div>
                                 </div>
                               )}
 
                               <div>
-                                <label className="block text-[10px] font-semibold text-slate-600 mb-0.5">Catatan</label>
+                                <label className="block text-[10px] font-semibold text-slate-400 mb-0.5">Catatan</label>
                                 <input
                                   type="text"
                                   value={editRecordForm.notes}
                                   onChange={(e) => setEditRecordForm({ ...editRecordForm, notes: e.target.value })}
-                                  className="w-full px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs"
+                                  className="w-full px-2.5 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-xs"
                                 />
                               </div>
 
@@ -1612,14 +1569,14 @@ export default function App() {
                                 <button
                                   type="button"
                                   onClick={() => setEditingRecordId(null)}
-                                  className="px-3 py-1 rounded-lg border border-slate-300 text-slate-600 text-xs"
+                                  className="px-3 py-1 rounded-lg bg-slate-800 text-slate-300 text-xs"
                                 >
                                   Batal
                                 </button>
                                 <button
                                   type="button"
                                   onClick={() => handleSaveEditedRecord(rec.id)}
-                                  className="px-3 py-1 rounded-lg bg-emerald-800 text-white text-xs font-semibold"
+                                  className="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 text-xs font-bold"
                                 >
                                   Simpan Setoran
                                 </button>
@@ -1629,16 +1586,16 @@ export default function App() {
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
                                 <div className="flex items-center gap-2">
-                                  <span className="font-bold text-slate-800">{rec.date || rec.tanggal}</span>
-                                  <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 font-semibold text-[10px]">
+                                  <span className="font-bold text-white">{rec.date || rec.tanggal}</span>
+                                  <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-semibold text-[10px]">
                                     {rec.type}
                                   </span>
                                   <span className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${getPredikatBadgeClass(rec.predikat)}`}>
                                     {rec.predikat || '-'}
                                   </span>
                                 </div>
-                                <p className="text-slate-700 mt-1">{detailLabel}</p>
-                                {rec.notes && <p className="text-slate-500 italic mt-0.5">"{rec.notes}"</p>}
+                                <p className="text-slate-300 mt-1">{detailLabel}</p>
+                                {rec.notes && <p className="text-slate-400 italic mt-0.5">"{rec.notes}"</p>}
                               </div>
 
                               <div className="flex items-center gap-1">
@@ -1646,7 +1603,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => startEditRecord(rec)}
                                   title="Edit catatan setoran ini"
-                                  className="p-1.5 rounded-lg bg-white hover:bg-amber-50 text-amber-700 border border-slate-200"
+                                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-amber-300 border border-slate-700"
                                 >
                                   <Pencil className="w-3.5 h-3.5" />
                                 </button>
@@ -1654,7 +1611,7 @@ export default function App() {
                                   type="button"
                                   onClick={() => handleDeleteRecordByKepsek(rec)}
                                   title="Hapus catatan setoran ini"
-                                  className="p-1.5 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-slate-200"
+                                  className="p-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 border border-slate-700"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
