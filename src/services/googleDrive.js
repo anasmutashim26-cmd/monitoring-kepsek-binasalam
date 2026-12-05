@@ -37,13 +37,14 @@ export function initGoogleAuth(callback) {
   }
 }
 
-export function requestDriveAccess(callback) {
+// promptMode: 'consent select_account' (untuk sambung pertama/ganti akun) | '' (perbarui token senyap tanpa popup)
+export function requestDriveAccess(callback, promptMode = 'consent select_account') {
   if (!CLIENT_ID) {
     alert('VITE_GOOGLE_CLIENT_ID belum terpasang di Environment Variables Vercel.');
     return;
   }
 
-  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+  const runRequest = () => {
     tokenClient = window.google.accounts.oauth2.initTokenClient({
       client_id: CLIENT_ID,
       scope: SCOPES,
@@ -51,18 +52,19 @@ export function requestDriveAccess(callback) {
         if (callback) callback(response);
       }
     });
-    tokenClient.requestAccessToken({ prompt: 'consent select_account' });
+    tokenClient.requestAccessToken({ prompt: promptMode });
+  };
+
+  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+    runRequest();
   } else {
     initGoogleAuth(() => {
-      if (tokenClient) {
-        tokenClient.requestAccessToken({ prompt: 'consent select_account' });
-      }
+      if (tokenClient) runRequest();
     });
   }
 }
 
 async function findDatabaseFileId(accessToken) {
-  // 1. Cari di Drive utama semua file JSON yang mengandung kata 'mutabaah'
   const queryDrive = encodeURIComponent(`name contains 'mutabaah' and mimeType='application/json' and trashed=false`);
   const resDrive = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${queryDrive}&spaces=drive&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`,
@@ -70,6 +72,9 @@ async function findDatabaseFileId(accessToken) {
       headers: { Authorization: `Bearer ${accessToken}` }
     }
   );
+  if (resDrive.status === 401) {
+    throw new Error('TOKEN_EXPIRED');
+  }
   if (resDrive.ok) {
     const dataDrive = await resDrive.json();
     if (dataDrive.files && dataDrive.files.length > 0) {
@@ -78,7 +83,6 @@ async function findDatabaseFileId(accessToken) {
     }
   }
 
-  // 2. Cadangan: cari juga di appDataFolder jika aplikasi musyrif menyimpannya di folder tersembunyi
   const queryAppData = encodeURIComponent(`name contains 'mutabaah' and trashed=false`);
   const resAppData = await fetch(
     `https://www.googleapis.com/drive/v3/files?q=${queryAppData}&spaces=appDataFolder&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`,
@@ -109,6 +113,7 @@ export async function loadDatabaseFromDrive(accessToken) {
       headers: { Authorization: `Bearer ${accessToken}` }
     }
   );
+  if (res.status === 401) throw new Error('TOKEN_EXPIRED');
   if (!res.ok) throw new Error('Gagal mengunduh isi database dari Google Drive');
   return await res.json();
 }
@@ -148,6 +153,7 @@ export async function saveDatabaseToDrive(accessToken, databaseObject) {
     body: multipartRequestBody
   });
 
+  if (res.status === 401) throw new Error('TOKEN_EXPIRED');
   if (!res.ok) throw new Error('Gagal menyimpan pembaruan ke Google Drive');
   return await res.json();
 }
