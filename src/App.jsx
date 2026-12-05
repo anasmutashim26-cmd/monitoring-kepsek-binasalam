@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   Users, BookOpen, ShieldCheck, RefreshCw, LogOut, FileSpreadsheet,
   Printer, Search, Calendar, Award, AlertTriangle, TrendingUp,
@@ -14,6 +14,7 @@ import {
 const STORAGE_KEY_USER = 'kepsek_binasalam_user_v1';
 const STORAGE_KEY_USERS_LIST = 'kepsek_binasalam_users_list_v1';
 const STORAGE_KEY_LOCAL_DB = 'kepsek_binasalam_cache_db_v1';
+const STORAGE_KEY_DRIVE_SESSION = 'kepsek_binasalam_drive_session_v1';
 
 const DEFAULT_DB = {
   institution: 'Pesantren Bina Salam Hidayatullah',
@@ -65,8 +66,20 @@ export default function App() {
     }
   });
 
-  const [driveConnected, setDriveConnected] = useState(false);
-  const [driveStatus, setDriveStatus] = useState('Belum terhubung ke Drive');
+  // Simpan sesi token Google Drive secara persisten
+  const [driveSession, setDriveSession] = useState(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_DRIVE_SESSION);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const [driveConnected, setDriveConnected] = useState(() => Boolean(driveSession?.accessToken));
+  const [driveStatus, setDriveStatus] = useState(() =>
+    driveSession?.accessToken ? 'Auto-Sync Aktif • Drive Pesantren Hidayatullah' : 'Belum terhubung ke Drive'
+  );
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState(null);
 
@@ -81,6 +94,8 @@ export default function App() {
     status: 'Hadir Tepat Waktu',
     catatan: ''
   });
+
+  const isSyncingRef = useRef(false);
 
   useEffect(() => {
     initGoogleAuth(() => {});
@@ -98,7 +113,103 @@ export default function App() {
     localStorage.setItem(STORAGE_KEY_USERS_LIST, JSON.stringify(users));
   };
 
-  // Normalisasi data dari format mutabaah_pro_database.json (students & records) maupun format lama (santri & setoran)
+  const persistDriveSession = (tokenResponse) => {
+    const expiresInSec = Number(tokenResponse.expires_in) || 3500;
+    const sessionObj = {
+      accessToken: tokenResponse.access_token,
+      expiresAt: Date.now() + (expiresInSec - 120) * 1000
+    };
+    localStorage.setItem(STORAGE_KEY_DRIVE_SESSION, JSON.stringify(sessionObj));
+    setDriveSession(sessionObj);
+    return sessionObj.accessToken;
+  };
+
+  // Fungsi sinkronisasi senyap menggunakan token yang sudah tersimpan (tanpa popup)
+  const syncWithStoredToken = useCallback(
+    async (explicitToken = null, silent = true) => {
+      if (isSyncingRef.current) return;
+      const activeToken = explicitToken || driveSession?.accessToken;
+      if (!activeToken) return;
+
+      isSyncingRef.current = true;
+      if (!silent) setIsSyncing(true);
+
+      try {
+        const remoteData = await loadDatabaseFromDrive(activeToken);
+        if (!remoteData) {
+          setDriveStatus('File mutabaah_pro_database.json belum ditemukan di Drive akun ini');
+        } else {
+          const mergedKepsek = mergeKepsekUsers(getLocalKepsekUsers(), remoteData.kepsekUsers || []);
+          saveLocalKepsekUsers(mergedKepsek);
+
+          setDb((prevDb) => {
+            const mergedDb = {
+              ...DEFAULT_DB,
+              ...remoteData,
+              kepsekUsers: mergedKepsek,
+              pengawasanPengampu: remoteData.pengawasanPengampu || prevDb.pengawasanPengampu || []
+            };
+            localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
+            return mergedDb;
+          });
+
+          setDriveConnected(true);
+          setDriveStatus('Auto-Sync Aktif • Terhubung ke Drive Pesantren');
+          setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+        }
+      } catch (err) {
+        if (err?.message === 'TOKEN_EXPIRED') {
+          // Perbarui token secara senyap tanpa popup pilih akun
+          requestDriveAccess(async (newTokenRes) => {
+            if (newTokenRes && newTokenRes.access_token) {
+              const freshToken = persistDriveSession(newTokenRes);
+              isSyncingRef.current = false;
+              await syncWithStoredToken(freshToken, true);
+            } else {
+              setDriveStatus('Sesi Drive berakhir — klik tombol Hubungkan Drive sekali untuk menyambung ulang');
+              setDriveConnected(false);
+            }
+          }, '');
+        } else {
+          console.error('Gagal sinkronisasi otomatis:', err);
+        }
+      } finally {
+        isSyncingRef.current = false;
+        setIsSyncing(false);
+      }
+    },
+    [driveSession]
+  );
+
+  // Jalankan auto-sync otomatis saat aplikasi dibuka, setiap 20 detik, dan saat layar kembali aktif
+  useEffect(() => {
+    if (!currentUser || !driveSession?.accessToken) return;
+
+    // 1. Tarik data langsung saat halaman terbuka
+    syncWithStoredToken(driveSession.accessToken, true);
+
+    // 2. Auto-sync berkala setiap 20 detik di latar belakang
+    const intervalId = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncWithStoredToken(driveSession.accessToken, true);
+      }
+    }, 20000);
+
+    // 3. Langsung sinkron ketika Kepala Sekolah berpindah kembali ke tab/aplikasi ini
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncWithStoredToken(driveSession.accessToken, true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [currentUser, driveSession, syncWithStoredToken]);
+
+  // Normalisasi data dari format mutabaah_pro_database.json (students & records)
   const normalizedStudents = useMemo(() => {
     const rawStudents = db.students || db.santri || [];
     const rawRecords = db.records || db.setoran || [];
@@ -201,7 +312,8 @@ export default function App() {
       }
 
       try {
-        const remoteData = await loadDatabaseFromDrive(tokenResponse.access_token);
+        const freshToken = persistDriveSession(tokenResponse);
+        const remoteData = await loadDatabaseFromDrive(freshToken);
         if (!remoteData) {
           setAuthError('Database mutabaah belum ditemukan di Google Drive akun ini. Silakan daftar akun baru di tab "Daftar Akun Kepsek".');
           setIsRecoveringAuth(false);
@@ -226,6 +338,8 @@ export default function App() {
         };
         setDb(mergedDb);
         localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
+        setDriveConnected(true);
+        setDriveStatus('Auto-Sync Aktif • Terhubung ke Drive Pesantren');
 
         setAuthSuccess(`Berhasil memulihkan ${merged.length} akun Kepala Sekolah dari Drive! Silakan masukkan email & kata sandi untuk masuk.`);
         if (merged.length === 1) {
@@ -237,7 +351,7 @@ export default function App() {
       } finally {
         setIsRecoveringAuth(false);
       }
-    });
+    }, 'consent select_account');
   };
 
   const handleAuthSubmit = (e) => {
@@ -299,18 +413,19 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem(STORAGE_KEY_USER);
     setCurrentUser(null);
-    setDriveConnected(false);
     setAuthError('');
     setAuthSuccess('');
   };
 
+  // Sambungkan pertama kali atau ganti akun Google Drive
   const handleConnectDrive = () => {
     setIsSyncing(true);
     setDriveStatus('Menghubungkan ke Google Drive...');
     requestDriveAccess(async (tokenResponse) => {
       if (tokenResponse && tokenResponse.access_token) {
         try {
-          const remoteData = await loadDatabaseFromDrive(tokenResponse.access_token);
+          const freshToken = persistDriveSession(tokenResponse);
+          const remoteData = await loadDatabaseFromDrive(freshToken);
           if (!remoteData) {
             setDriveStatus('File mutabaah_pro_database.json belum ditemukan di Drive akun ini');
           } else {
@@ -324,10 +439,9 @@ export default function App() {
               pengawasanPengampu: remoteData.pengawasanPengampu || db.pengawasanPengampu || []
             };
 
-            // Cadangkan daftar kepsekUsers ke Drive jika ada penambahan baru
             if (mergedKepsek.length > (remoteData.kepsekUsers || []).length) {
               try {
-                await saveDatabaseToDrive(tokenResponse.access_token, mergedDb);
+                await saveDatabaseToDrive(freshToken, mergedDb);
               } catch (saveErr) {
                 console.warn('Cadangan akun kepsek tertunda:', saveErr);
               }
@@ -336,8 +450,8 @@ export default function App() {
             setDb(mergedDb);
             localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
             setDriveConnected(true);
-            setDriveStatus('Terhubung ke Drive Pesantren');
-            setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+            setDriveStatus('Auto-Sync Aktif • Terhubung ke Drive Pesantren');
+            setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
           }
         } catch (err) {
           console.error(err);
@@ -349,9 +463,10 @@ export default function App() {
         setIsSyncing(false);
         setDriveStatus('Login Google dibatalkan');
       }
-    });
+    }, 'consent select_account');
   };
 
+  // Simpan supervisi pengampu langsung memakai token tersimpan tanpa popup pilih akun lagi
   const handleSimpanPengawasan = async (e) => {
     e.preventDefault();
     if (!pengampuForm.namaPengampu.trim()) return;
@@ -379,28 +494,26 @@ export default function App() {
       catatan: ''
     });
 
-    if (driveConnected) {
+    const activeToken = driveSession?.accessToken;
+    if (activeToken) {
       setIsSyncing(true);
-      requestDriveAccess(async (tokenRes) => {
-        if (tokenRes?.access_token) {
-          try {
-            const latestRemote = await loadDatabaseFromDrive(tokenRes.access_token);
-            const mergedKepsek = mergeKepsekUsers(getLocalKepsekUsers(), latestRemote?.kepsekUsers || []);
-            const safeMerged = {
-              ...(latestRemote || db),
-              kepsekUsers: mergedKepsek,
-              pengawasanPengampu: updatedPengawasan
-            };
-            await saveDatabaseToDrive(tokenRes.access_token, safeMerged);
-            setDb(safeMerged);
-            localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(safeMerged));
-            setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
-          } catch (err) {
-            console.error('Gagal menyimpan ke Drive:', err);
-          }
-        }
+      try {
+        const latestRemote = await loadDatabaseFromDrive(activeToken);
+        const mergedKepsek = mergeKepsekUsers(getLocalKepsekUsers(), latestRemote?.kepsekUsers || []);
+        const safeMerged = {
+          ...(latestRemote || db),
+          kepsekUsers: mergedKepsek,
+          pengawasanPengampu: updatedPengawasan
+        };
+        await saveDatabaseToDrive(activeToken, safeMerged);
+        setDb(safeMerged);
+        localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(safeMerged));
+        setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+      } catch (err) {
+        console.error('Gagal menyimpan supervisi ke Drive:', err);
+      } finally {
         setIsSyncing(false);
-      });
+      }
     }
   };
 
@@ -628,20 +741,22 @@ export default function App() {
             <button
               onClick={handleConnectDrive}
               disabled={isSyncing}
+              title={driveConnected ? 'Klik hanya jika ingin mengganti akun Google Drive' : 'Hubungkan ke Drive Pesantren Hidayatullah'}
               className={`px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition shadow-sm ${
                 driveConnected
                   ? 'bg-emerald-700 hover:bg-emerald-600 text-white border border-emerald-500'
                   : 'bg-amber-500 hover:bg-amber-400 text-emerald-950'
               }`}
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
-              <span>{driveConnected ? 'Drive Terhubung' : 'Hubungkan Drive Pesantren'}</span>
+              <Cloud className="w-3.5 h-3.5" />
+              <span>{driveConnected ? 'Auto-Sync Drive Aktif' : 'Hubungkan Drive Pesantren'}</span>
             </button>
 
             {driveConnected && (
               <button
-                onClick={handleConnectDrive}
-                title="Tarik data terbaru dari musyrif"
+                onClick={() => syncWithStoredToken(null, false)}
+                disabled={isSyncing}
+                title="Sinkronkan sekarang tanpa pilih akun"
                 className="p-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-emerald-200 border border-emerald-700"
               >
                 <RefreshCw className={`w-4 h-4 ${isSyncing ? 'animate-spin' : ''}`} />
@@ -661,7 +776,7 @@ export default function App() {
         <div className="bg-emerald-900/70 border-t border-emerald-800/80 px-4 py-1.5 text-[11px] text-emerald-200">
           <div className="max-w-7xl mx-auto flex items-center justify-between">
             <span>Status Database: <strong>{driveStatus}</strong></span>
-            {lastSyncTime && <span>Sinkronisasi terakhir: {lastSyncTime}</span>}
+            {lastSyncTime && <span>Pembaruan otomatis terakhir: {lastSyncTime}</span>}
           </div>
         </div>
       </header>
