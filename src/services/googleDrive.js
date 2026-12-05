@@ -1,8 +1,9 @@
 const CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
-const SCOPES = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive';
-const DB_FILE_NAME = 'mutabaah_pro_database.json';
+const SCOPES = 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/drive.file';
+const DEFAULT_DB_FILE_NAME = 'mutabaah_pro_database.json';
 
 let tokenClient = null;
+let cachedFileId = null;
 
 export function initGoogleAuth(callback) {
   if (typeof window === 'undefined') return;
@@ -50,27 +51,50 @@ export function requestDriveAccess(callback) {
         if (callback) callback(response);
       }
     });
-    tokenClient.requestAccessToken({ prompt: 'select_account' });
+    tokenClient.requestAccessToken({ prompt: 'consent select_account' });
   } else {
     initGoogleAuth(() => {
       if (tokenClient) {
-        tokenClient.requestAccessToken({ prompt: 'select_account' });
+        tokenClient.requestAccessToken({ prompt: 'consent select_account' });
       }
     });
   }
 }
 
 async function findDatabaseFileId(accessToken) {
-  const query = encodeURIComponent(`name='${DB_FILE_NAME}' and trashed=false`);
-  const res = await fetch(
-    `https://www.googleapis.com/drive/v3/files?q=${query}&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`,
+  // 1. Cari di Drive utama semua file JSON yang mengandung kata 'mutabaah'
+  const queryDrive = encodeURIComponent(`name contains 'mutabaah' and mimeType='application/json' and trashed=false`);
+  const resDrive = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${queryDrive}&spaces=drive&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`,
     {
       headers: { Authorization: `Bearer ${accessToken}` }
     }
   );
-  if (!res.ok) throw new Error('Gagal mencari file database di Google Drive');
-  const data = await res.json();
-  return data.files && data.files.length > 0 ? data.files[0].id : null;
+  if (resDrive.ok) {
+    const dataDrive = await resDrive.json();
+    if (dataDrive.files && dataDrive.files.length > 0) {
+      cachedFileId = dataDrive.files[0].id;
+      return cachedFileId;
+    }
+  }
+
+  // 2. Cadangan: cari juga di appDataFolder jika aplikasi musyrif menyimpannya di folder tersembunyi
+  const queryAppData = encodeURIComponent(`name contains 'mutabaah' and trashed=false`);
+  const resAppData = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${queryAppData}&spaces=appDataFolder&fields=files(id,name,modifiedTime)&orderBy=modifiedTime desc`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}` }
+    }
+  );
+  if (resAppData.ok) {
+    const dataAppData = await resAppData.json();
+    if (dataAppData.files && dataAppData.files.length > 0) {
+      cachedFileId = dataAppData.files[0].id;
+      return cachedFileId;
+    }
+  }
+
+  return null;
 }
 
 export async function loadDatabaseFromDrive(accessToken) {
@@ -90,9 +114,9 @@ export async function loadDatabaseFromDrive(accessToken) {
 }
 
 export async function saveDatabaseToDrive(accessToken, databaseObject) {
-  const fileId = await findDatabaseFileId(accessToken);
+  const fileId = cachedFileId || (await findDatabaseFileId(accessToken));
   const metadata = {
-    name: DB_FILE_NAME,
+    name: DEFAULT_DB_FILE_NAME,
     mimeType: 'application/json'
   };
 
