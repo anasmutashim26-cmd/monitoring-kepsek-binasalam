@@ -1,8 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  Users, BookOpen, CheckCircle2, XCircle, Clock, ShieldCheck,
-  RefreshCw, LogOut, FileSpreadsheet, Printer, Search, Calendar,
-  Award, AlertTriangle, TrendingUp, UserCheck, Building2, ChevronRight
+  Users, BookOpen, ShieldCheck, RefreshCw, LogOut, FileSpreadsheet,
+  Printer, Search, Calendar, Award, AlertTriangle, TrendingUp,
+  UserCheck, Building2, ChevronRight
 } from 'lucide-react';
 import {
   initGoogleAuth,
@@ -16,9 +16,10 @@ const STORAGE_KEY_USERS_LIST = 'kepsek_binasalam_users_list_v1';
 const STORAGE_KEY_LOCAL_DB = 'kepsek_binasalam_cache_db_v1';
 
 const DEFAULT_DB = {
-  santri: [],
-  setoran: [],
-  users: [],
+  institution: 'Pesantren Bina Salam Hidayatullah',
+  musyrif: '',
+  students: [],
+  records: [],
   pengawasanPengampu: []
 };
 
@@ -54,7 +55,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterHalaqah, setFilterHalaqah] = useState('SEMUA');
 
-  // Form Pengamatan Pengampu
   const [pengampuForm, setPengampuForm] = useState({
     tanggal: new Date().toISOString().split('T')[0],
     namaPengampu: '',
@@ -64,58 +64,90 @@ export default function App() {
   });
 
   useEffect(() => {
-    initGoogleAuth(() => {
-      // GSI ready
-    });
+    initGoogleAuth(() => {});
   }, []);
 
-  // --- SEMUA USEMEMO DITEMPATKAN DI ATAS SEBELUM RETURN KONDISIONAL ---
+  // Normalisasi data dari format mutabaah_pro_database.json (students & records) maupun format lama (santri & setoran)
+  const normalizedStudents = useMemo(() => {
+    const rawStudents = db.students || db.santri || [];
+    const rawRecords = db.records || db.setoran || [];
+    const defaultMusyrif = db.musyrif || '-';
+
+    return rawStudents.map((s) => {
+      const studentRecords = rawRecords
+        .filter((r) => r.studentId === s.id || r.santriId === s.id)
+        .sort((a, b) => (b.date || b.tanggal || '').localeCompare(a.date || a.tanggal || ''));
+
+      const latestRec = studentRecords[0];
+      let riwayatTerakhirText = s.hafalanTerakhir || s.surahTerakhir || '-';
+      if (latestRec) {
+        const tipe = latestRec.type || 'Setoran';
+        const juz = latestRec.juz ? `Juz ${latestRec.juz}` : '';
+        const hal =
+          latestRec.pageFrom && latestRec.pageTo
+            ? `Hal. ${latestRec.pageFrom}-${latestRec.pageTo}`
+            : latestRec.surahNumber
+            ? `Surah ke-${latestRec.surahNumber}`
+            : '';
+        const tgl = latestRec.date || latestRec.tanggal || '';
+        riwayatTerakhirText = `${tipe}${juz ? ' • ' + juz : ''}${hal ? ' • ' + hal : ''}${tgl ? ' (' + tgl + ')' : ''}`;
+      }
+
+      return {
+        id: s.id,
+        nama: s.name || s.nama || '-',
+        nis: s.nis || '-',
+        halaqah: s.halaqah || 'Umum',
+        pengampu: s.musyrif || s.pengampu || defaultMusyrif,
+        completedJuz: Number(s.completedJuz ?? s.totalJuz ?? s.juz ?? 0),
+        targetJuz: Number(s.targetJuz ?? 30),
+        completedPages: Number(s.completedPages ?? 0),
+        riwayatTerakhir: riwayatTerakhirText,
+        totalSetoranSantri: studentRecords.length
+      };
+    });
+  }, [db]);
+
   const daftarHalaqah = useMemo(() => {
     const setHalaqah = new Set();
-    (db.santri || []).forEach((s) => {
+    normalizedStudents.forEach((s) => {
       if (s.halaqah) setHalaqah.add(s.halaqah);
     });
     return ['SEMUA', ...Array.from(setHalaqah)];
-  }, [db.santri]);
+  }, [normalizedStudents]);
 
   const daftarPengampuUnik = useMemo(() => {
     const mapPengampu = new Map();
-    (db.santri || []).forEach((s) => {
-      const nama = s.musyrif || s.pengampu || s.ustadz;
-      if (nama && !mapPengampu.has(nama)) {
-        mapPengampu.set(nama, s.halaqah || '-');
-      }
-    });
-    (db.users || []).forEach((u) => {
-      if (u.name && !mapPengampu.has(u.name)) {
-        mapPengampu.set(u.name, u.halaqah || '-');
+    if (db.musyrif) {
+      mapPengampu.set(db.musyrif, normalizedStudents[0]?.halaqah || '-');
+    }
+    normalizedStudents.forEach((s) => {
+      if (s.pengampu && s.pengampu !== '-' && !mapPengampu.has(s.pengampu)) {
+        mapPengampu.set(s.pengampu, s.halaqah || '-');
       }
     });
     return Array.from(mapPengampu.entries()).map(([nama, halaqah]) => ({ nama, halaqah }));
-  }, [db.santri, db.users]);
+  }, [db.musyrif, normalizedStudents]);
 
   const santriFiltered = useMemo(() => {
-    return (db.santri || []).filter((s) => {
+    return normalizedStudents.filter((s) => {
       const matchHalaqah = filterHalaqah === 'SEMUA' || s.halaqah === filterHalaqah;
       const q = searchQuery.toLowerCase();
       const matchNama =
-        (s.nama || '').toLowerCase().includes(q) ||
-        (s.halaqah || '').toLowerCase().includes(q) ||
-        (s.musyrif || s.pengampu || '').toLowerCase().includes(q);
+        s.nama.toLowerCase().includes(q) ||
+        s.halaqah.toLowerCase().includes(q) ||
+        s.pengampu.toLowerCase().includes(q);
       return matchHalaqah && matchNama;
     });
-  }, [db.santri, filterHalaqah, searchQuery]);
+  }, [normalizedStudents, filterHalaqah, searchQuery]);
 
   const statistikUtama = useMemo(() => {
-    const totalSantri = (db.santri || []).length;
-    const totalSetoran = (db.setoran || []).length;
+    const rawRecords = db.records || db.setoran || [];
+    const totalSantri = normalizedStudents.length;
+    const totalSetoran = rawRecords.length;
     const today = new Date().toISOString().split('T')[0];
-    const setoranHariIni = (db.setoran || []).filter((r) => (r.tanggal || '').startsWith(today)).length;
-
-    const santriTuntasTarget = (db.santri || []).filter((s) => {
-      const juz = parseFloat(s.totalJuz || s.juz || 0);
-      return juz >= 1;
-    }).length;
+    const setoranHariIni = rawRecords.filter((r) => (r.date || r.tanggal || '').startsWith(today)).length;
+    const santriTuntasTarget = normalizedStudents.filter((s) => s.completedJuz >= 1).length;
 
     return {
       totalSantri,
@@ -123,9 +155,8 @@ export default function App() {
       setoranHariIni,
       santriTuntasTarget
     };
-  }, [db.santri, db.setoran]);
+  }, [normalizedStudents, db.records, db.setoran]);
 
-  // --- HANDLER AUTH LOKAL KEPALA SEKOLAH ---
   const handleAuthSubmit = (e) => {
     e.preventDefault();
     setAuthError('');
@@ -171,7 +202,6 @@ export default function App() {
     setDriveConnected(false);
   };
 
-  // --- SINKRONISASI GOOGLE DRIVE ---
   const handleConnectDrive = () => {
     setIsSyncing(true);
     setDriveStatus('Menghubungkan ke Google Drive...');
@@ -179,15 +209,20 @@ export default function App() {
       if (tokenResponse && tokenResponse.access_token) {
         try {
           const remoteData = await loadDatabaseFromDrive(tokenResponse.access_token);
-          const mergedDb = {
-            ...DEFAULT_DB,
-            ...(remoteData || {})
-          };
-          setDb(mergedDb);
-          localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
-          setDriveConnected(true);
-          setDriveStatus('Terhubung ke Drive Pesantren');
-          setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+          if (!remoteData) {
+            setDriveStatus('File mutabaah_pro_database.json belum ditemukan di Drive akun ini');
+          } else {
+            const mergedDb = {
+              ...DEFAULT_DB,
+              ...remoteData,
+              pengawasanPengampu: remoteData.pengawasanPengampu || db.pengawasanPengampu || []
+            };
+            setDb(mergedDb);
+            localStorage.setItem(STORAGE_KEY_LOCAL_DB, JSON.stringify(mergedDb));
+            setDriveConnected(true);
+            setDriveStatus('Terhubung ke Drive Pesantren');
+            setLastSyncTime(new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }));
+          }
         } catch (err) {
           console.error(err);
           setDriveStatus('Gagal membaca file database Drive');
@@ -201,11 +236,6 @@ export default function App() {
     });
   };
 
-  const handleRefreshData = () => {
-    handleConnectDrive();
-  };
-
-  // --- SIMPAN CATATAN PENGAWASAN PENGAMPU ---
   const handleSimpanPengawasan = async (e) => {
     e.preventDefault();
     if (!pengampuForm.namaPengampu.trim()) return;
@@ -217,9 +247,10 @@ export default function App() {
       waktuCatat: new Date().toISOString()
     };
 
+    const updatedPengawasan = [recordBaru, ...(db.pengawasanPengampu || [])];
     const updatedDb = {
       ...db,
-      pengawasanPengampu: [recordBaru, ...(db.pengawasanPengampu || [])]
+      pengawasanPengampu: updatedPengawasan
     };
 
     setDb(updatedDb);
@@ -239,9 +270,8 @@ export default function App() {
           try {
             const latestRemote = await loadDatabaseFromDrive(tokenRes.access_token);
             const safeMerged = {
-              ...DEFAULT_DB,
-              ...(latestRemote || {}),
-              pengawasanPengampu: updatedDb.pengawasanPengampu
+              ...(latestRemote || db),
+              pengawasanPengampu: updatedPengawasan
             };
             await saveDatabaseToDrive(tokenRes.access_token, safeMerged);
             setDb(safeMerged);
@@ -256,20 +286,20 @@ export default function App() {
     }
   };
 
-  // --- EKSPOR EXCEL (CSV) ---
   const handleExportCSV = () => {
     const rows = [
-      ['No', 'Nama Santri', 'Halaqah', 'Pengampu / Musyrif', 'Hafalan Terakhir', 'Total Juz', 'Status']
+      ['No', 'Nama Santri', 'Halaqah', 'Pengampu / Musyrif', 'Setoran Terakhir', 'Capaian Juz', 'Target Juz', 'Total Halaman']
     ];
-    (db.santri || []).forEach((s, idx) => {
+    normalizedStudents.forEach((s, idx) => {
       rows.push([
         idx + 1,
-        `"${s.nama || '-'}"`,
-        `"${s.halaqah || '-'}"`,
-        `"${s.musyrif || s.pengampu || '-'}"`,
-        `"${s.hafalanTerakhir || s.surahTerakhir || '-'}"`,
-        s.totalJuz || s.juz || 0,
-        `"${s.status || 'Aktif'}"`
+        `"${s.nama}"`,
+        `"${s.halaqah}"`,
+        `"${s.pengampu}"`,
+        `"${s.riwayatTerakhir}"`,
+        s.completedJuz,
+        s.targetJuz,
+        s.completedPages
       ]);
     });
     const csvContent = 'data:text/csv;charset=utf-8,' + rows.map((e) => e.join(',')).join('\n');
@@ -282,7 +312,6 @@ export default function App() {
     document.body.removeChild(link);
   };
 
-  // --- TAMPILAN LOGIN / DAFTAR KEPALA SEKOLAH ---
   if (!currentUser) {
     return (
       <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
@@ -424,10 +453,8 @@ export default function App() {
     );
   }
 
-  // --- TAMPILAN DASHBOARD UTAMA KEPALA SEKOLAH ---
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800">
-      {/* HEADER */}
       <header className="bg-emerald-950 text-white shadow-md sticky top-0 z-30 print:hidden">
         <div className="max-w-7xl mx-auto px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -461,7 +488,7 @@ export default function App() {
 
             {driveConnected && (
               <button
-                onClick={handleRefreshData}
+                onClick={handleConnectDrive}
                 title="Tarik data terbaru dari musyrif"
                 className="p-2 rounded-xl bg-emerald-900 hover:bg-emerald-800 text-emerald-200 border border-emerald-700"
               >
@@ -479,7 +506,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* STATUS BAR */}
         <div className="bg-emerald-900/70 border-t border-emerald-800/80 px-4 py-1.5 text-[11px] text-emerald-200">
           <div className="max-w-7xl mx-auto flex items-center justify-between">
             <span>Status Database: <strong>{driveStatus}</strong></span>
@@ -488,7 +514,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* NAVIGASI TAB */}
       <div className="max-w-7xl mx-auto px-4 pt-5 print:hidden">
         <div className="flex gap-2 overflow-x-auto pb-2">
           {[
@@ -515,9 +540,7 @@ export default function App() {
         </div>
       </div>
 
-      {/* KONTEN UTAMA */}
       <main className="max-w-7xl mx-auto px-4 py-6">
-        {/* KARTU STATISTIK */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6 print:hidden">
           <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
             <div className="flex items-center justify-between text-slate-500 text-xs font-medium">
@@ -556,7 +579,6 @@ export default function App() {
           </div>
         </div>
 
-        {/* TAB 1: RINGKASAN & CAPAIAN SANTRI */}
         {activeTab === 'ringkasan' && (
           <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
             <div className="p-4 sm:p-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -584,7 +606,7 @@ export default function App() {
                 >
                   {daftarHalaqah.map((h) => (
                     <option key={h} value={h}>
-                      {h === 'SEMUA' ? 'Semua Halaqah' : `Halaqah ${h}`}
+                      {h === 'SEMUA' ? 'Semua Halaqah' : h}
                     </option>
                   ))}
                 </select>
@@ -596,7 +618,7 @@ export default function App() {
                 <AlertTriangle className="w-10 h-10 text-amber-500 mx-auto mb-3" />
                 <h3 className="font-semibold text-sm text-slate-700">Belum Ada Data Santri Ditampilkan</h3>
                 <p className="text-xs text-slate-500 max-w-md mx-auto mt-1">
-                  Klik tombol <strong>Hubungkan Drive Pesantren</strong> di pojok kanan atas menggunakan akun Gmail Drive yang sama dengan aplikasi musyrif untuk menarik seluruh data santri.
+                  Klik tombol <strong>Hubungkan Drive Pesantren</strong> di pojok kanan atas untuk menarik data santri terbaru dari Google Drive.
                 </p>
               </div>
             ) : (
@@ -608,23 +630,25 @@ export default function App() {
                       <th className="py-3 px-4">Nama Santri</th>
                       <th className="py-3 px-4">Halaqah</th>
                       <th className="py-3 px-4">Pengampu</th>
-                      <th className="py-3 px-4">Hafalan Terakhir</th>
-                      <th className="py-3 px-4">Total Juz</th>
+                      <th className="py-3 px-4">Riwayat Terakhir</th>
+                      <th className="py-3 px-4">Capaian Juz</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-xs">
                     {santriFiltered.map((s, idx) => (
                       <tr key={s.id || idx} className="hover:bg-slate-50/80">
                         <td className="py-3 px-4 text-slate-500">{idx + 1}</td>
-                        <td className="py-3 px-4 font-semibold text-slate-800">{s.nama || '-'}</td>
+                        <td className="py-3 px-4 font-semibold text-slate-800">{s.nama}</td>
                         <td className="py-3 px-4">
                           <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 font-medium text-[11px]">
-                            {s.halaqah || 'Umum'}
+                            {s.halaqah}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-slate-600">{s.musyrif || s.pengampu || '-'}</td>
-                        <td className="py-3 px-4 text-slate-700">{s.hafalanTerakhir || s.surahTerakhir || '-'}</td>
-                        <td className="py-3 px-4 font-bold text-emerald-800">{s.totalJuz || s.juz || 0} Juz</td>
+                        <td className="py-3 px-4 text-slate-600 capitalize">{s.pengampu}</td>
+                        <td className="py-3 px-4 text-slate-700">{s.riwayatTerakhir}</td>
+                        <td className="py-3 px-4 font-bold text-emerald-800">
+                          {s.completedJuz} / {s.targetJuz} Juz
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -634,7 +658,6 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 2: PENGAWASAN PENGAMPU */}
         {activeTab === 'pengampu' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm h-fit">
@@ -740,7 +763,7 @@ export default function App() {
                     <div key={item.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="font-bold text-sm text-slate-800">{item.namaPengampu}</span>
+                          <span className="font-bold text-sm text-slate-800 capitalize">{item.namaPengampu}</span>
                           {item.halaqah && (
                             <span className="px-2 py-0.5 text-[11px] bg-slate-100 text-slate-600 rounded-md">
                               {item.halaqah}
@@ -774,7 +797,6 @@ export default function App() {
           </div>
         )}
 
-        {/* TAB 3: CETAK & REKAP RESMI */}
         {activeTab === 'laporan' && (
           <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-200 print:hidden">
@@ -801,7 +823,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* KOP LAPORAN */}
             <div className="mt-6">
               <div className="text-center border-b-2 border-slate-800 pb-4 mb-6">
                 <div className="flex items-center justify-center gap-2 text-emerald-900 font-bold text-lg">
@@ -823,26 +844,28 @@ export default function App() {
                     <th className="border border-slate-300 py-2 px-3">Nama Santri</th>
                     <th className="border border-slate-300 py-2 px-3">Halaqah</th>
                     <th className="border border-slate-300 py-2 px-3">Pengampu</th>
-                    <th className="border border-slate-300 py-2 px-3">Hafalan Terakhir</th>
+                    <th className="border border-slate-300 py-2 px-3">Riwayat Terakhir</th>
                     <th className="border border-slate-300 py-2 px-3">Capaian</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {(db.santri || []).length === 0 ? (
+                  {normalizedStudents.length === 0 ? (
                     <tr>
                       <td colSpan="6" className="border border-slate-300 py-6 text-center text-slate-500">
                         Belum ada data santri yang tersinkronisasi dari Google Drive.
                       </td>
                     </tr>
                   ) : (
-                    (db.santri || []).map((s, idx) => (
+                    normalizedStudents.map((s, idx) => (
                       <tr key={s.id || idx}>
                         <td className="border border-slate-300 py-2 px-3">{idx + 1}</td>
-                        <td className="border border-slate-300 py-2 px-3 font-semibold">{s.nama || '-'}</td>
-                        <td className="border border-slate-300 py-2 px-3">{s.halaqah || '-'}</td>
-                        <td className="border border-slate-300 py-2 px-3">{s.musyrif || s.pengampu || '-'}</td>
-                        <td className="border border-slate-300 py-2 px-3">{s.hafalanTerakhir || s.surahTerakhir || '-'}</td>
-                        <td className="border border-slate-300 py-2 px-3 font-bold">{s.totalJuz || s.juz || 0} Juz</td>
+                        <td className="border border-slate-300 py-2 px-3 font-semibold">{s.nama}</td>
+                        <td className="border border-slate-300 py-2 px-3">{s.halaqah}</td>
+                        <td className="border border-slate-300 py-2 px-3 capitalize">{s.pengampu}</td>
+                        <td className="border border-slate-300 py-2 px-3">{s.riwayatTerakhir}</td>
+                        <td className="border border-slate-300 py-2 px-3 font-bold">
+                          {s.completedJuz} / {s.targetJuz} Juz
+                        </td>
                       </tr>
                     ))
                   )}
